@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sync C:\\Perfient\\sourcecode\\perfientos and C:\\Perfient\\git\\perfientos and merge updates to GitHub.
+"""Sync a local PerfientOS working source directory with the Git repository and merge updates to GitHub.
 
 Default workflow:
   1. Mirrors tracked project files from --source into --git-repo (respecting .gitignore & safety exclusions).
@@ -8,13 +8,13 @@ Default workflow:
   4. Back-syncs any merged/repacked updates into --source so both directories remain identical.
 
 Examples:
-  # Preview what would change (no files touched)
-  python scripts/sync_repo.py --dry-run
+  # Preview what would change (using --source or PERFIENT_SOURCE_DIR)
+  python scripts/sync_repo.py --source /path/to/sourcecode/perfientos --dry-run
 
-  # Sync sourcecode -> git, repack apps, run tests, commit, and push to GitHub
-  python scripts/sync_repo.py --repack --test --push -m "Sync latest updates"
+  # Sync source -> git, repack apps, run tests, commit, and push to GitHub
+  python scripts/sync_repo.py --source /path/to/sourcecode/perfientos --repack --test --push -m "Sync latest updates"
 
-  # Pull latest GitHub changes and sync git -> sourcecode
+  # Pull latest GitHub changes and sync git -> source (using PERFIENT_SOURCE_DIR env var)
   python scripts/sync_repo.py --direction git-to-source --pull
 """
 
@@ -32,8 +32,14 @@ import sys
 from pathlib import Path
 
 
-DEFAULT_SOURCE_DIR = Path(os.environ.get("PERFIENT_SOURCE_DIR", r"C:\Perfient\sourcecode\perfientos"))
-DEFAULT_GIT_DIR = Path(os.environ.get("PERFIENT_GIT_DIR", r"C:\Perfient\git\perfientos"))
+DEFAULT_SOURCE_DIR = (
+    Path(os.environ["PERFIENT_SOURCE_DIR"]) if os.environ.get("PERFIENT_SOURCE_DIR") else None
+)
+DEFAULT_GIT_DIR = (
+    Path(os.environ["PERFIENT_GIT_DIR"])
+    if os.environ.get("PERFIENT_GIT_DIR")
+    else Path(__file__).resolve().parents[1]
+)
 
 IGNORED_DIR_NAMES = {
     ".git",
@@ -352,8 +358,18 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description="Sync PerfientOS sourcecode directory with the GitHub Git repository and merge updates.",
     )
-    parser.add_argument("--source", type=Path, default=DEFAULT_SOURCE_DIR, help=f"Source workspace directory (default: {DEFAULT_SOURCE_DIR})")
-    parser.add_argument("--git-repo", type=Path, default=DEFAULT_GIT_DIR, help=f"Git repository directory (default: {DEFAULT_GIT_DIR})")
+    parser.add_argument(
+        "--source",
+        type=Path,
+        default=DEFAULT_SOURCE_DIR,
+        help="Source workspace directory (or set PERFIENT_SOURCE_DIR env var)",
+    )
+    parser.add_argument(
+        "--git-repo",
+        type=Path,
+        default=DEFAULT_GIT_DIR,
+        help="Git repository root directory (defaults to PERFIENT_GIT_DIR or this repo root)",
+    )
     parser.add_argument(
         "--direction",
         choices=("source-to-git", "git-to-source", "bidirectional"),
@@ -372,6 +388,13 @@ def main() -> int:
     parser.add_argument("--skip-secret-scan", action="store_true", help="Skip pre-commit secret scanning")
     parser.add_argument("--dry-run", action="store_true", help="Preview changes without modifying files or Git")
     args = parser.parse_args()
+
+    if args.source is None:
+        print(
+            "Error: --source is required (or set the PERFIENT_SOURCE_DIR environment variable).",
+            file=sys.stderr,
+        )
+        return 1
 
     src_dir = args.source.resolve()
     git_dir = args.git_repo.resolve()
