@@ -1,0 +1,23 @@
+storage:
+  read:
+    - /data/projects
+    - /data/repositories
+  write:
+    - /app-data/code
+    - /data/projects
+models:
+  chat:
+    - Qwen2.5-VL-7B-Instruct-GGUF
+    - claude-3-5-sonnet
+    - gpt-4o
+network:
+  outbound: false
+  allowed_hosts: []
+tools:
+  - list_files
+  - read_file
+  - search_files
+  - count_image_files
+human_approval_required:
+  - apply_git_commit
+  - push_to_remote

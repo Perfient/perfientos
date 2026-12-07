@@ -1,0 +1,30 @@
+id: searxng
+name: SearXNG Private Web Search
+type: search_service
+license: AGPL-3.0-or-later
+source_url: https://github.com/searxng/searxng
+unmodified_upstream: true
+description: Unmodified upstream SearXNG (AGPL-3.0-or-later) self-hosted metasearch engine container (`ghcr.io/searxng/searxng`) configured solely via `data/plugins/searxng/settings.yml` for live web lookups across PerfientOS agents, apps, and workflows.
+builtin: true
+service_name: perfient-searxng
+service_container: perfient_searxng
+endpoint: http://perfient-searxng:8080
+auth_method: none
+auth_settings: {}
+credentials: []
+capabilities:
+  - action: web_search
+    description: Search the public web privately through Perfient's local SearXNG metasearch engine
+    endpoint: http://perfient-searxng:8080/search
+    query_parameter: q
+  - action: search_docs
+    description: Search technical documentation, API references, and developer troubleshooting sources
+    endpoint: http://perfient-searxng:8080/search
+    query_parameter: q
+agent_ids:
+  - general
+  - research-analyst
+  - devops-assistant
+  - coding
+  - business-analyst
+  - support-specialist

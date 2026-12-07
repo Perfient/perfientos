@@ -1,0 +1,26 @@
+id: support-specialist
+name: Customer Support Specialist
+description: AI agent dedicated to customer helpdesk queries, ticket triage, knowledge
+  base Q&A, and escalation.
+icon: 🎧
+tools:
+- search_documents
+- read_document
+- list_documents
+- sync_inbox
+- read_inbox_emails
+- get_inbox_email
+- mark_as_read
+- imap-engine
+skills:
+- ticket-triage
+- knowledge-base-qa
+- escalation-policy
+keywords:
+- support
+- customer
+- help
+- ticket
+- complaint
+- refund
+- escalation

@@ -1,0 +1,776 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Communication Hub — PerfientOS</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="hub-container">
+    <header class="hub-header">
+      <div class="hub-brand">
+        <div class="brand-icon">📬</div>
+        <div>
+          <h1>Communication Hub</h1>
+          <p>Two-Way On-Premise Email Gateway (aiosmtplib, Postfix & IMAP)</p>
+        </div>
+      </div>
+      <div style="display: flex; gap: 8px;">
+        <button id="btn-guide" class="btn btn-secondary">📋 Provider Setup Guide</button>
+        <button id="btn-refresh" class="btn btn-secondary">🔄 Refresh</button>
+      </div>
+    </header>
+
+    <!-- Top Navigation Tabs -->
+    <nav class="hub-tabs">
+      <button class="tab-btn active" data-tab="pane-inbox">
+        📥 Inbox (<span id="inbox-unread-count">0</span>)
+      </button>
+      <button class="tab-btn" data-tab="pane-outbox">
+        📤 Outbox & Approvals (<span id="outbox-pending-count">0</span>)
+      </button>
+      <button class="tab-btn" data-tab="pane-settings">
+        ⚙️ Settings & Credentials
+      </button>
+    </nav>
+
+    <!-- ===================================================================== -->
+    <!-- TAB 1: INBOX (READ EMAILS)                                            -->
+    <!-- ===================================================================== -->
+    <div id="pane-inbox" class="tab-pane active">
+      <div class="card">
+        <div class="inbox-toolbar">
+          <div style="display: flex; gap: 10px; align-items: center; flex: 1; max-width: 500px;">
+            <input type="text" id="inbox-search" class="form-control" placeholder="Search sender, subject, or text...">
+            <label style="font-size: 13px; display: flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer;">
+              <input type="checkbox" id="inbox-unread-only"> Unread only
+            </label>
+          </div>
+          <div style="display: flex; align-items: center; gap: 10px;">
+            <span id="sync-status" style="font-size: 12px; color: var(--text-muted);"></span>
+            <button id="btn-sync-inbox" class="btn btn-primary">
+              📥 Sync Inbox (IMAP)
+            </button>
+          </div>
+        </div>
+
+        <div id="inbox-container">
+          <div class="empty-state">Loading inbox emails...</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- TAB 2: OUTBOX & APPROVALS                                             -->
+    <!-- ===================================================================== -->
+    <div id="pane-outbox" class="tab-pane">
+      <div class="grid-layout">
+        <!-- Main Column: Approvals and History -->
+        <div>
+          <!-- Human Approval Queue -->
+          <section class="card">
+            <div class="card-title">
+              <span>Human-in-the-Loop Approval Queue</span>
+              <span id="queue-count" class="badge badge-warning">0 Pending</span>
+            </div>
+            <div id="queue-container">
+              <div class="empty-state">No messages waiting for approval.</div>
+            </div>
+          </section>
+
+          <!-- Message History / Audit Log -->
+          <section class="card">
+            <div class="card-title">
+              <span>Outbound Transmission Log</span>
+            </div>
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>Recipient</th>
+                  <th>Subject</th>
+                  <th>Agent</th>
+                  <th>Status</th>
+                  <th>Time</th>
+                </tr>
+              </thead>
+              <tbody id="messages-tbody">
+                <tr><td colspan="5" class="empty-state">Loading history...</td></tr>
+              </tbody>
+            </table>
+          </section>
+        </div>
+
+        <!-- Quick Compose Test -->
+        <div>
+          <section class="card">
+            <div class="card-title">
+              <span>Quick Dispatch / Send Email</span>
+            </div>
+            <form id="compose-form">
+              <div class="form-group">
+                <label>Recipient Email</label>
+                <input type="email" id="cmp-recipient" class="form-control" placeholder="user@example.com" required>
+              </div>
+              <div class="form-group">
+                <label>Subject</label>
+                <input type="text" id="cmp-subject" class="form-control" placeholder="System Notice" required>
+              </div>
+              <div class="form-group">
+                <label>Body</label>
+                <textarea id="cmp-body" class="form-control" rows="6" placeholder="Type message..." required></textarea>
+              </div>
+              <button type="submit" class="btn btn-primary" style="width: 100%;">Dispatch Email</button>
+            </form>
+            <div id="compose-status" style="margin-top: 10px; font-size: 12px;"></div>
+          </section>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- TAB 3: SETTINGS & CREDENTIALS                                         -->
+    <!-- ===================================================================== -->
+    <div id="pane-settings" class="tab-pane">
+      <form id="settings-form">
+        <div class="grid-layout">
+          <!-- Outbound SMTP Settings -->
+          <section class="card">
+            <div class="card-title">
+              <span>📤 Outbound SMTP (Sending)</span>
+            </div>
+            <div class="form-group">
+              <label>SMTP Hostname (e.g. smtp.gmail.com, localhost)</label>
+              <input type="text" id="cfg-hostname" class="form-control" required>
+            </div>
+            <div class="form-group">
+              <label>SMTP Port (587 for STARTTLS, 465 for SSL, 25 for Postfix)</label>
+              <input type="number" id="cfg-port" class="form-control" required>
+            </div>
+            <div class="form-group">
+              <label>Default Sender Address</label>
+              <input type="email" id="cfg-sender" class="form-control" required>
+            </div>
+            <div class="form-group">
+              <label>SMTP Username (optional for local Postfix)</label>
+              <input type="text" id="cfg-username" class="form-control" placeholder="user@gmail.com">
+            </div>
+            <div class="form-group">
+              <label>SMTP Password / App Password</label>
+              <input type="password" id="cfg-password" class="form-control" placeholder="Enter password or 16-char token">
+            </div>
+            <div class="form-group">
+              <label>Internal Domain (Auto-Approved without queue)</label>
+              <input type="text" id="cfg-internal-domain" class="form-control" placeholder="perfient.local">
+            </div>
+            <div class="checkbox-group">
+              <input type="checkbox" id="cfg-approval">
+              <label for="cfg-approval">Hold external emails for human verification</label>
+            </div>
+            <div class="checkbox-group">
+              <input type="checkbox" id="cfg-starttls">
+              <label for="cfg-starttls">Enable STARTTLS (Port 587)</label>
+            </div>
+            <div class="checkbox-group">
+              <input type="checkbox" id="cfg-tls">
+              <label for="cfg-tls">Enable Direct SSL/TLS (Port 465)</label>
+            </div>
+            <div style="margin-top: 18px;">
+              <button type="button" id="btn-test-smtp" class="btn btn-secondary" style="width: 100%;">Test Outbound SMTP</button>
+            </div>
+          </section>
+
+          <!-- Inbound IMAP Settings -->
+          <section class="card">
+            <div class="card-title">
+              <span>📥 Inbound IMAP (Reading)</span>
+            </div>
+            <div class="form-group">
+              <label>IMAP Hostname (e.g. imap.gmail.com, outlook.office365.com)</label>
+              <input type="text" id="cfg-imap-hostname" class="form-control" placeholder="Auto-detected from SMTP if blank">
+            </div>
+            <div class="form-group">
+              <label>IMAP Port (993 for SSL/TLS, 143 for plain)</label>
+              <input type="number" id="cfg-imap-port" class="form-control" value="993" required>
+            </div>
+            <div class="form-group">
+              <label>IMAP Folder</label>
+              <input type="text" id="cfg-imap-folder" class="form-control" value="INBOX" required>
+            </div>
+            <div class="form-group">
+              <label>IMAP Username (leave blank to reuse SMTP username)</label>
+              <input type="text" id="cfg-imap-username" class="form-control" placeholder="Same as SMTP username">
+            </div>
+            <div class="form-group">
+              <label>IMAP Password (leave blank to reuse SMTP password)</label>
+              <input type="password" id="cfg-imap-password" class="form-control" placeholder="Same as SMTP password">
+            </div>
+            <div class="checkbox-group">
+              <input type="checkbox" id="cfg-imap-ssl" checked>
+              <label for="cfg-imap-ssl">Enable IMAP SSL/TLS (Required on Port 993)</label>
+            </div>
+
+            <div style="margin-top: 24px; display: flex; flex-direction: column; gap: 8px;">
+              <button type="button" id="btn-test-imap" class="btn btn-secondary">Test Inbound IMAP</button>
+              <button type="submit" class="btn btn-primary" style="margin-top: 6px;">Save All Settings</button>
+            </div>
+            <div id="settings-status" style="margin-top: 10px; font-size: 12px;"></div>
+          </section>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL: EMAIL READER DIALOG                                            -->
+  <!-- ===================================================================== -->
+  <dialog id="email-view-dialog" class="email-dialog">
+    <div class="modal-header">
+      <h2 id="view-email-subject">Email Details</h2>
+      <button id="view-email-close" class="modal-close">&times;</button>
+    </div>
+    <div class="email-view-meta">
+      <div><strong>From:</strong> <span id="view-email-from"></span></div>
+      <div><strong>To:</strong> <span id="view-email-to"></span></div>
+      <div><strong>Date:</strong> <span id="view-email-date"></span></div>
+    </div>
+    <div id="view-email-body" class="email-view-body"></div>
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 16px;">
+      <button id="view-email-toggle-read" class="btn btn-secondary">Mark Unread</button>
+      <div style="display: flex; gap: 8px;">
+        <button id="view-email-reply" class="btn btn-primary">✉️ Quick Reply</button>
+        <button id="view-email-done" class="btn btn-secondary">Close</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL: PROVIDER SETUP GUIDE DIALOG                                    -->
+  <!-- ===================================================================== -->
+  <dialog id="guide-dialog" class="guide-dialog">
+    <div class="modal-header">
+      <h2>📋 Email Gateway & Provider Setup Guide</h2>
+      <button id="guide-close-btn" class="modal-close">&times;</button>
+    </div>
+
+    <!-- Gmail Section -->
+    <div class="guide-section">
+      <h3>📧 Google Workspace / Gmail Configuration (Send & Read)</h3>
+      <p>Google discontinued standard password logins. You <strong>must</strong> use a 16-character App Password:</p>
+      <ol>
+        <li>Go to <a href="https://myaccount.google.com/security" target="_blank" style="color: #38bdf8;">Google Account Security</a> and verify <strong>2-Step Verification</strong> is ON.</li>
+        <li>Open <a href="https://myaccount.google.com/apppasswords" target="_blank" style="color: #38bdf8;">myaccount.google.com/apppasswords</a>.</li>
+        <li>Name the app <span class="guide-code">PerfientOS</span> and copy the 16-character code (e.g. <span class="guide-code">abcd efgh ijkl mnop</span>).</li>
+        <li>In Settings:
+          <ul>
+            <li><strong>SMTP (Sending):</strong> Host: <span class="guide-code">smtp.gmail.com</span> | Port: <span class="guide-code">587</span> | STARTTLS: <strong>Checked</strong></li>
+            <li><strong>IMAP (Reading):</strong> Host: <span class="guide-code">imap.gmail.com</span> | Port: <span class="guide-code">993</span> | SSL: <strong>Checked</strong></li>
+            <li><strong>Username:</strong> Your full email address</li>
+            <li><strong>Password:</strong> Your 16-character App Password (reused for both SMTP & IMAP)</li>
+          </ul>
+        </li>
+      </ol>
+    </div>
+
+    <!-- Microsoft 365 Section -->
+    <div class="guide-section">
+      <h3>🏢 Microsoft 365 / Outlook Configuration</h3>
+      <ul>
+        <li><strong>SMTP (Sending):</strong> Host: <span class="guide-code">smtp.office365.com</span> | Port: <span class="guide-code">587</span> | STARTTLS: <strong>Checked</strong></li>
+        <li><strong>IMAP (Reading):</strong> Host: <span class="guide-code">outlook.office365.com</span> | Port: <span class="guide-code">993</span> | SSL: <strong>Checked</strong></li>
+        <li><strong>Username & Sender:</strong> Your full Microsoft 365 email address</li>
+        <li><strong>Password:</strong> Your account or dedicated application password</li>
+      </ul>
+    </div>
+
+    <!-- Local Postfix / Appliance Section -->
+    <div class="guide-section">
+      <h3>🐧 Local Postfix & Dovecot (On-Premise / Docker Appliance)</h3>
+      <p>When running inside Docker containers, local host mail servers are reached via the host bridge:</p>
+      <ul>
+        <li><strong>SMTP:</strong> Host: <span class="guide-code">host.docker.internal</span> | Port: <span class="guide-code">25</span> | TLS: <strong>Unchecked</strong></li>
+        <li><strong>IMAP:</strong> Host: <span class="guide-code">host.docker.internal</span> | Port: <span class="guide-code">993</span> (or <span class="guide-code">143</span>)</li>
+        <li><strong>Credentials:</strong> Leave blank for local relays that do not enforce authentication.</li>
+      </ul>
+    </div>
+
+    <!-- Approval Policy Section -->
+    <div class="guide-section">
+      <h3>🛡️ Human-in-the-Loop & Domain Policy</h3>
+      <p>To prevent AI agents from leaking internal secrets or making unauthorized external commitments:</p>
+      <ul>
+        <li><strong>Internal Domain:</strong> Emails addressed to your <span class="guide-code">Internal Domain</span> (e.g. <span class="guide-code">@perfient.local</span>) are dispatched immediately.</li>
+        <li><strong>External Recipients:</strong> Held in the <strong>Approval Queue</strong>. An operator must click <strong>Approve & Send</strong> before transmission.</li>
+        <li><strong>PII Sanitization:</strong> All outgoing text is automatically stripped of credit card numbers, SSNs, phone numbers, and API keys.</li>
+      </ul>
+    </div>
+
+    <div style="text-align: right; margin-top: 16px;">
+      <button id="guide-ok-btn" class="btn btn-primary">Got it</button>
+    </div>
+  </dialog>
+
+  <!-- ===================================================================== -->
+  <!-- JAVASCRIPT CONTROLLER                                                 -->
+  <!-- ===================================================================== -->
+  <script>
+    const API_BASE = '/api/communication-hub';
+    let currentViewingEmail = null;
+
+    // Tab Navigation
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+        btn.classList.add('active');
+        const paneId = btn.getAttribute('data-tab');
+        document.getElementById(paneId)?.classList.add('active');
+      });
+    });
+
+    function switchTab(paneId) {
+      document.querySelectorAll('.tab-btn').forEach(b => {
+        b.classList.toggle('active', b.getAttribute('data-tab') === paneId);
+      });
+      document.querySelectorAll('.tab-pane').forEach(p => {
+        p.classList.toggle('active', p.id === paneId);
+      });
+    }
+
+    // -----------------------------------------------------------------------
+    // INBOX FUNCTIONS
+    // -----------------------------------------------------------------------
+    async function loadInbox() {
+      const unreadOnly = document.getElementById('inbox-unread-only').checked;
+      const search = document.getElementById('inbox-search').value.trim();
+      const container = document.getElementById('inbox-container');
+
+      try {
+        const params = new URLSearchParams();
+        if (unreadOnly) params.append('unread_only', 'true');
+        if (search) params.append('query', search);
+
+        const res = await fetch(`${API_BASE}/inbox?${params.toString()}`);
+        if (!res.ok) return;
+        const data = await res.json();
+
+        document.getElementById('inbox-unread-count').textContent = data.unread_count || 0;
+
+        if (!data.emails || data.emails.length === 0) {
+          container.innerHTML = '<div class="empty-state">No emails found in local inbox. Click "Sync Inbox (IMAP)" to fetch new mail.</div>';
+          return;
+        }
+
+        container.innerHTML = data.emails.map(m => `
+          <div class="inbox-item ${m.is_read ? '' : 'unread'}" onclick="openEmailViewer('${m.id}')">
+            <div class="inbox-meta">
+              <span class="inbox-sender">
+                ${m.is_read ? '' : '<span class="unread-dot"></span>'}
+                ${escapeHtml(m.sender)}
+              </span>
+              <span class="inbox-date">${escapeHtml(m.date_str || formatTimestamp(m.received_at))}</span>
+            </div>
+            <div class="inbox-subject">${escapeHtml(m.subject || '(No Subject)')}</div>
+            <div class="inbox-preview">${escapeHtml(m.preview || '')}</div>
+          </div>
+        `).join('');
+      } catch (err) {
+        console.error('Failed to load inbox:', err);
+      }
+    }
+
+    async function syncInbox() {
+      const syncBtn = document.getElementById('btn-sync-inbox');
+      const statusEl = document.getElementById('sync-status');
+      syncBtn.disabled = true;
+      syncBtn.textContent = '⏳ Syncing...';
+      statusEl.textContent = 'Connecting to IMAP...';
+      statusEl.style.color = 'var(--text-muted)';
+
+      try {
+        const res = await fetch(`${API_BASE}/sync-inbox`, { method: 'POST' });
+        const data = await res.json();
+        if (res.ok) {
+          statusEl.textContent = `✓ ${data.detail || 'Synced'}`;
+          statusEl.style.color = 'var(--success)';
+          await loadInbox();
+        } else {
+          statusEl.textContent = `✗ ${data.detail || 'Sync failed'}`;
+          statusEl.style.color = 'var(--danger)';
+        }
+      } catch (err) {
+        statusEl.textContent = '✗ Connection error during sync';
+        statusEl.style.color = 'var(--danger)';
+      } finally {
+        syncBtn.disabled = false;
+        syncBtn.textContent = '📥 Sync Inbox (IMAP)';
+      }
+    }
+
+    async function openEmailViewer(msgId) {
+      try {
+        const res = await fetch(`${API_BASE}/inbox/${encodeURIComponent(msgId)}`);
+        if (!res.ok) return;
+        const msg = await res.json();
+        currentViewingEmail = msg;
+
+        document.getElementById('view-email-subject').textContent = msg.subject || '(No Subject)';
+        document.getElementById('view-email-from').textContent = msg.sender || 'Unknown';
+        document.getElementById('view-email-to').textContent = msg.recipient || 'Me';
+        document.getElementById('view-email-date').textContent = msg.date_str || formatTimestamp(msg.received_at);
+
+        const bodyEl = document.getElementById('view-email-body');
+        bodyEl.textContent = msg.body_text || '(Empty message body)';
+
+        document.getElementById('view-email-toggle-read').textContent = msg.is_read ? 'Mark Unread' : 'Mark Read';
+
+        document.getElementById('email-view-dialog').showModal();
+        await loadInbox();
+      } catch (err) {
+        console.error('Failed to open email:', err);
+      }
+    }
+
+    document.getElementById('btn-sync-inbox').addEventListener('click', syncInbox);
+    document.getElementById('inbox-unread-only').addEventListener('change', loadInbox);
+    document.getElementById('inbox-search').addEventListener('input', debounce(loadInbox, 300));
+
+    // Email Dialog Controls
+    const emailDialog = document.getElementById('email-view-dialog');
+    document.getElementById('view-email-close').addEventListener('click', () => emailDialog.close());
+    document.getElementById('view-email-done').addEventListener('click', () => emailDialog.close());
+    emailDialog.addEventListener('click', (e) => { if (e.target === emailDialog) emailDialog.close(); });
+
+    document.getElementById('view-email-toggle-read').addEventListener('click', async () => {
+      if (!currentViewingEmail) return;
+      const newStatus = !currentViewingEmail.is_read;
+      try {
+        await fetch(`${API_BASE}/inbox/${encodeURIComponent(currentViewingEmail.id)}/read?is_read=${newStatus}`, { method: 'PATCH' });
+        currentViewingEmail.is_read = newStatus;
+        document.getElementById('view-email-toggle-read').textContent = newStatus ? 'Mark Unread' : 'Mark Read';
+        loadInbox();
+      } catch (e) {
+        console.error(e);
+      }
+    });
+
+    document.getElementById('view-email-reply').addEventListener('click', () => {
+      if (!currentViewingEmail) return;
+      emailDialog.close();
+      switchTab('pane-outbox');
+
+      // Extract raw email address from sender
+      const fromMatch = currentViewingEmail.sender.match(/<([^>]+)>/);
+      const recipientAddr = fromMatch ? fromMatch[1] : currentViewingEmail.sender;
+
+      document.getElementById('cmp-recipient').value = recipientAddr.trim();
+      const subject = currentViewingEmail.subject || '';
+      document.getElementById('cmp-subject').value = subject.toLowerCase().startsWith('re:') ? subject : `Re: ${subject}`;
+      document.getElementById('cmp-body').value = `\n\n--- On ${currentViewingEmail.date_str || 'previous date'}, ${currentViewingEmail.sender} wrote:\n> ${currentViewingEmail.body_text.replace(/\n/g, '\n> ')}`;
+      document.getElementById('cmp-body').focus();
+    });
+
+    // -----------------------------------------------------------------------
+    // OUTBOX & APPROVALS FUNCTIONS
+    // -----------------------------------------------------------------------
+    async function loadQueue() {
+      try {
+        const res = await fetch(`${API_BASE}/queue`);
+        if (!res.ok) return;
+        const data = await res.json();
+        const container = document.getElementById('queue-container');
+        const countBadge = document.getElementById('queue-count');
+        const tabPendingCount = document.getElementById('outbox-pending-count');
+
+        countBadge.textContent = `${data.queue.length} Pending`;
+        tabPendingCount.textContent = data.queue.length;
+
+        if (data.queue.length === 0) {
+          container.innerHTML = '<div class="empty-state">No messages waiting for approval.</div>';
+          return;
+        }
+
+        container.innerHTML = data.queue.map(msg => `
+          <div class="queue-card" id="card-${msg.id}">
+            <div class="queue-meta">
+              <span>Agent: <strong>${escapeHtml(msg.agent_id)}</strong></span>
+              <span>To: <strong>${escapeHtml(msg.recipient)}</strong></span>
+            </div>
+            <div class="queue-subject">${escapeHtml(msg.subject)}</div>
+            <div class="queue-body">${escapeHtml(msg.body)}</div>
+            <div class="btn-group">
+              <button class="btn btn-success" onclick="approveMsg('${msg.id}')">Approve & Send</button>
+              <button class="btn btn-danger" onclick="rejectMsg('${msg.id}')">Reject</button>
+            </div>
+          </div>
+        `).join('');
+      } catch (err) {
+        console.error('Failed to load queue:', err);
+      }
+    }
+
+    async function loadMessages() {
+      try {
+        const res = await fetch(`${API_BASE}/messages`);
+        if (!res.ok) return;
+        const data = await res.json();
+        const tbody = document.getElementById('messages-tbody');
+        if (data.messages.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="5" class="empty-state">No recorded email activity yet.</td></tr>';
+          return;
+        }
+
+        tbody.innerHTML = data.messages.map(m => {
+          let badgeClass = 'badge-warning';
+          if (m.status === 'sent') badgeClass = 'badge-success';
+          if (m.status === 'failed' || m.status === 'rejected') badgeClass = 'badge-danger';
+          const timeStr = formatTimestamp(m.created_at);
+
+          return `
+            <tr>
+              <td>${escapeHtml(m.recipient)}</td>
+              <td>${escapeHtml(m.subject)}</td>
+              <td>${escapeHtml(m.agent_id)}</td>
+              <td><span class="badge ${badgeClass}">${escapeHtml(m.status)}</span></td>
+              <td style="color: var(--text-muted);">${timeStr}</td>
+            </tr>
+          `;
+        }).join('');
+      } catch (err) {
+        console.error('Failed to load messages:', err);
+      }
+    }
+
+    async function approveMsg(id) {
+      try {
+        const res = await fetch(`${API_BASE}/queue/${id}/approve`, { method: 'POST' });
+        if (res.ok) {
+          refreshAll();
+        } else {
+          const err = await res.json();
+          alert(`Failed to approve: ${err.detail || 'Unknown error'}`);
+        }
+      } catch (e) {
+        alert('Network error approving message.');
+      }
+    }
+
+    async function rejectMsg(id) {
+      try {
+        const res = await fetch(`${API_BASE}/queue/${id}/reject`, { method: 'POST' });
+        if (res.ok) {
+          refreshAll();
+        }
+      } catch (e) {
+        alert('Network error rejecting message.');
+      }
+    }
+
+    document.getElementById('compose-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const statusEl = document.getElementById('compose-status');
+      statusEl.textContent = 'Sending...';
+
+      const payload = {
+        recipient: document.getElementById('cmp-recipient').value,
+        subject: document.getElementById('cmp-subject').value,
+        body: document.getElementById('cmp-body').value,
+        agent_id: 'manual-test'
+      };
+
+      try {
+        const res = await fetch(`${API_BASE}/send`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (res.ok) {
+          statusEl.textContent = data.status === 'pending_approval' ? '⏳ Held in Approval Queue' : '✓ Sent successfully';
+          statusEl.style.color = data.status === 'pending_approval' ? 'var(--warning)' : 'var(--success)';
+          document.getElementById('cmp-body').value = '';
+          refreshAll();
+        } else {
+          statusEl.textContent = '✗ ' + (data.detail || 'Send failed.');
+          statusEl.style.color = 'var(--danger)';
+        }
+      } catch (err) {
+        statusEl.textContent = 'Error dispatching email.';
+        statusEl.style.color = 'var(--danger)';
+      }
+    });
+
+    // -----------------------------------------------------------------------
+    // SETTINGS FUNCTIONS (SMTP + IMAP)
+    // -----------------------------------------------------------------------
+    async function loadSettings() {
+      try {
+        const res = await fetch(`${API_BASE}/settings`);
+        if (!res.ok) return;
+        const data = await res.json();
+
+        // SMTP
+        document.getElementById('cfg-hostname').value = data.hostname || 'localhost';
+        document.getElementById('cfg-port').value = data.port || 25;
+        document.getElementById('cfg-sender').value = data.sender_email || 'agent@perfient.local';
+        document.getElementById('cfg-username').value = data.username || '';
+        document.getElementById('cfg-password').value = data.password || '';
+        document.getElementById('cfg-internal-domain').value = data.allowed_internal_domain || 'perfient.local';
+        document.getElementById('cfg-approval').checked = Boolean(data.require_approval_external);
+        document.getElementById('cfg-starttls').checked = Boolean(data.start_tls);
+        document.getElementById('cfg-tls').checked = Boolean(data.use_tls);
+
+        // IMAP
+        document.getElementById('cfg-imap-hostname').value = data.imap_hostname || '';
+        document.getElementById('cfg-imap-port').value = data.imap_port || 993;
+        document.getElementById('cfg-imap-folder').value = data.imap_folder || 'INBOX';
+        document.getElementById('cfg-imap-username').value = data.imap_username || '';
+        document.getElementById('cfg-imap-password').value = data.imap_password || '';
+        document.getElementById('cfg-imap-ssl').checked = data.imap_use_ssl !== false;
+      } catch (err) {
+        console.error('Failed to load settings:', err);
+      }
+    }
+
+    document.getElementById('settings-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const statusEl = document.getElementById('settings-status');
+      statusEl.textContent = 'Saving...';
+      statusEl.style.color = 'var(--text-muted)';
+
+      const payload = {
+        hostname: document.getElementById('cfg-hostname').value,
+        port: parseInt(document.getElementById('cfg-port').value, 10),
+        sender_email: document.getElementById('cfg-sender').value,
+        username: document.getElementById('cfg-username').value,
+        password: document.getElementById('cfg-password').value,
+        allowed_internal_domain: document.getElementById('cfg-internal-domain').value,
+        require_approval_external: document.getElementById('cfg-approval').checked,
+        start_tls: document.getElementById('cfg-starttls').checked,
+        use_tls: document.getElementById('cfg-tls').checked,
+
+        imap_hostname: document.getElementById('cfg-imap-hostname').value,
+        imap_port: parseInt(document.getElementById('cfg-imap-port').value, 10),
+        imap_folder: document.getElementById('cfg-imap-folder').value,
+        imap_username: document.getElementById('cfg-imap-username').value,
+        imap_password: document.getElementById('cfg-imap-password').value,
+        imap_use_ssl: document.getElementById('cfg-imap-ssl').checked
+      };
+
+      try {
+        const res = await fetch(`${API_BASE}/settings`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (res.ok) {
+          statusEl.textContent = 'Settings saved successfully.';
+          statusEl.style.color = 'var(--success)';
+        } else {
+          statusEl.textContent = 'Failed to save settings.';
+          statusEl.style.color = 'var(--danger)';
+        }
+      } catch (err) {
+        statusEl.textContent = 'Error saving settings.';
+        statusEl.style.color = 'var(--danger)';
+      }
+    });
+
+    document.getElementById('btn-test-smtp').addEventListener('click', async () => {
+      const statusEl = document.getElementById('settings-status');
+      statusEl.textContent = 'Testing Outbound SMTP connection...';
+      statusEl.style.color = 'var(--text-muted)';
+      try {
+        const res = await fetch(`${API_BASE}/test-connection`, { method: 'POST' });
+        const data = await res.json();
+        if (res.ok) {
+          statusEl.textContent = '✓ ' + (data.detail || 'SMTP test succeeded.');
+          statusEl.style.color = 'var(--success)';
+          refreshAll();
+        } else {
+          statusEl.textContent = '✗ ' + (data.detail || 'SMTP test failed.');
+          statusEl.style.color = 'var(--danger)';
+        }
+      } catch (e) {
+        statusEl.textContent = 'SMTP connection test failed.';
+        statusEl.style.color = 'var(--danger)';
+      }
+    });
+
+    document.getElementById('btn-test-imap').addEventListener('click', async () => {
+      const statusEl = document.getElementById('settings-status');
+      statusEl.textContent = 'Testing Inbound IMAP connection...';
+      statusEl.style.color = 'var(--text-muted)';
+      try {
+        const res = await fetch(`${API_BASE}/test-imap-connection`, { method: 'POST' });
+        const data = await res.json();
+        if (res.ok) {
+          statusEl.textContent = '✓ ' + (data.detail || 'IMAP test succeeded.');
+          statusEl.style.color = 'var(--success)';
+        } else {
+          statusEl.textContent = '✗ ' + (data.detail || 'IMAP test failed.');
+          statusEl.style.color = 'var(--danger)';
+        }
+      } catch (e) {
+        statusEl.textContent = 'IMAP connection test failed.';
+        statusEl.style.color = 'var(--danger)';
+      }
+    });
+
+    // -----------------------------------------------------------------------
+    // GUIDE DIALOG
+    // -----------------------------------------------------------------------
+    const guideDialog = document.getElementById('guide-dialog');
+    document.getElementById('btn-guide').addEventListener('click', () => guideDialog.showModal());
+    document.getElementById('guide-close-btn').addEventListener('click', () => guideDialog.close());
+    document.getElementById('guide-ok-btn').addEventListener('click', () => guideDialog.close());
+    guideDialog.addEventListener('click', (e) => {
+      if (e.target === guideDialog) guideDialog.close();
+    });
+
+    if (new URLSearchParams(window.location.search).get('guide') === 'true') {
+      guideDialog.showModal();
+    }
+
+    // -----------------------------------------------------------------------
+    // HELPERS
+    // -----------------------------------------------------------------------
+    function escapeHtml(str) {
+      if (!str) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+
+    function formatTimestamp(ts) {
+      if (!ts) return '';
+      const d = new Date(ts * 1000);
+      return d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' ' +
+             d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    }
+
+    function debounce(func, wait) {
+      let timeout;
+      return function(...args) {
+        clearTimeout(timeout);
+        timeout = setTimeout(() => func.apply(this, args), wait);
+      };
+    }
+
+    function refreshAll() {
+      loadInbox();
+      loadQueue();
+      loadMessages();
+    }
+
+    document.getElementById('btn-refresh').addEventListener('click', refreshAll);
+
+    // Initial load
+    loadSettings();
+    refreshAll();
+  </script>
+</body>
+</html>

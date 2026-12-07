@@ -1,0 +1,25 @@
+storage:
+  read:
+    - /data/knowledge-base
+    - /data/customer-support
+  write:
+    - /app-data/customer-support
+models:
+  chat:
+    - Qwen2.5-VL-7B-Instruct-GGUF
+    - gpt-4o
+    - claude-3-5-sonnet
+  embeddings:
+    - nomic-embed-text-v1.5-GGUF
+network:
+  outbound: false
+  allowed_hosts:
+    - api.perfient.local
+tools:
+  - search_documents
+  - read_document
+  - list_documents
+human_approval_required:
+  - issue_refund
+  - close_escalated_ticket
+  - export_visitor_pii

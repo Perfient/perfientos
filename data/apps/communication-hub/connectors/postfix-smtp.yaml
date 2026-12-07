@@ -1,0 +1,18 @@
+id: postfix-smtp
+name: Local Postfix SMTP
+type: smtp
+description: Outbound mail dispatch via local on-premise Postfix MTA without external internet dependencies.
+endpoint: localhost
+port: 25
+tls: false
+start_tls: false
+auth_type: none
+capabilities:
+  - action: send_email
+    description: Send or queue outgoing email message via SMTP with human approval checks
+    endpoint: /api/communication-hub/send
+    method: POST
+  - action: list_email_messages
+    description: List outgoing email dispatch history, status, and delivery timestamps
+    endpoint: /api/communication-hub/messages
+    method: GET

@@ -1,0 +1,9 @@
+id: email-dispatch
+name: Outbound Email Dispatch
+type: smtp
+description: Outbound notification connector for customer ticket updates and survey dispatch.
+endpoint: mail.perfient.local
+port: 587
+tls: true
+auth_type: secrets_vault
+secret_key_ref: PERFIENT_SUPPORT_SMTP_CREDENTIALS

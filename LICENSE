@@ -1,0 +1,66 @@
+Business Source License 1.1 (BSL 1.1)
+
+Copyright (c) 2026 Perfient Technologies. All rights reserved.
+
+Licensor:             Perfient Technologies
+Licensed Work:        PerfientOS (all software, documentation, and configuration
+                      files in this repository unless covered by a separate
+                      notice in THIRD_PARTY_NOTICES.md)
+Additional Use Grant: Non-production use, evaluation, development, testing,
+                      academic research, and individual personal non-commercial
+                      use. Production or commercial use by an organization
+                      requires an active PerfientOS Commercial Subscription
+                      (€99/month per organization) obtained from Perfient
+                      Technologies (vignesh.selvaraj@perfient.com or
+                      https://perfient.com).
+Change Date:          Four (4) years from the date of initial public publication
+                      of each Licensed Work release.
+Change License:       Apache License, Version 2.0
+                      (https://www.apache.org/licenses/LICENSE-2.0)
+
+-------------------------------------------------------------------------------
+
+License Text (Business Source License 1.1):
+
+The Licensor hereby grants you the right to copy, modify, create derivative
+works, redistribute, and make non-production use of the Licensed Work. The
+Licensor may make an Additional Use Grant, above, permitting limited production
+use.
+
+Effective on the Change Date, or the fourth anniversary of the first publicly
+available distribution of a specific version of the Licensed Work under this
+License, whichever comes first, the Licensor hereby grants you rights under the
+Change License, and the Licensed Work shall be licensed under the terms of the
+Change License.
+
+"Production Use" means any use of the Licensed Work in a commercial,
+for-profit, governmental, institutional, or organizational environment to
+provide services, operate internal business workflows, host customer-facing
+applications, or support any live operational workload, including self-hosted,
+private-cloud, or SaaS deployments on behalf of an organization. An active
+PerfientOS Commercial Subscription (€99/month per organization) grants
+Production Use rights for that organization in accordance with your commercial
+agreement with Perfient Technologies.
+
+This license does not grant permission to use the trade names, trademarks,
+service marks, or product names of Perfient Technologies (including "Perfient"
+and "PerfientOS"), except as required for reasonable and customary attribution.
+
+IF YOUR COPY OF THE LICENSED WORK DOES NOT CONTAIN A NOTICE OF THE CHANGE
+DATE OR AN ADDITIONAL USE GRANT, NO PRODUCTION USE IS PERMITTED WITHOUT A
+SEPARATE WRITTEN COMMERCIAL LICENSE FROM PERFIENT TECHNOLOGIES.
+
+Disclaimer of Warranty and Limitation of Liability:
+THE LICENSED WORK IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OR
+CONDITIONS OF ANY KIND, EITHER EXPRESS OR IMPLIED, INCLUDING, WITHOUT
+LIMITATION, ANY WARRANTIES OR CONDITIONS OF TITLE, NON-INFRINGEMENT,
+MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE. IN NO EVENT SHALL
+PERFIENT TECHNOLOGIES BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+EXEMPLARY, OR CONSEQUENTIAL DAMAGES ARISING IN ANY WAY OUT OF THE USE OF THE
+LICENSED WORK.
+
+Change License (effective on the Change Date):
+Licensed under the Apache License, Version 2.0 (the "License"); you may not
+use this file except in compliance with the License. You may obtain a copy of
+the License at:
+    http://www.apache.org/licenses/LICENSE-2.0

@@ -1,0 +1,19 @@
+id: devops-assistant
+name: DevOps & Infrastructure Assistant
+description: Engine-agnostic infrastructure, Docker Compose, Linux networking, and CI/CD diagnostic agent compatible with llama.cpp, Lemonade, Ollama, vLLM, or OpenRouter.
+icon: 🐳
+runtime: native
+optional: false
+keywords:
+  - devops
+  - docker
+  - linux
+  - network
+  - diagnostics
+tools:
+  - read_file
+  - list_files
+  - run_command
+  - web_search
+plugins:
+  - searxng

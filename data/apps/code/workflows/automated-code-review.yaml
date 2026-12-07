@@ -1,0 +1,36 @@
+id: automated-code-review
+name: Automated Codebase Review & Quality Audit
+description: Inspects recently modified source files, performs architectural review,
+  flags security issues, and produces refactoring recommendations.
+category: Developer Tools
+initial_step: list_changed_files
+steps:
+- id: list_changed_files
+  name: Identify Modified Source Files
+  type: tool
+  config:
+    tool: list_files
+    path_arg: project_path
+  next_step: analyze_syntax
+- id: analyze_syntax
+  name: Perform AST & Architectural Analysis
+  type: model
+  config:
+    task: chat
+    system_prompt: You are a senior software architect. Inspect the provided codebase
+      files, flag code smells, security risks, and propose clean refactoring diffs.
+  next_step: approval_apply
+- id: approval_apply
+  name: Engineering Lead Approval Checkpoint
+  type: approval
+  config:
+    prompt: Approve applying suggested refactorings to disk.
+  next_step: null
+trigger_type: event
+event_trigger: code_pushed
+schedule: 0 2 * * *
+output_destination:
+  type: storage
+  path: /data/Developer/Audits
+  label: 'Perfient Storage: /data/Developer/Audits'
+  description: Generates architectural audit log and refactoring diff recommendations.

@@ -1,0 +1,21 @@
+id: chat
+name: Chat & AI
+version: 1.0.0
+description: Private enterprise conversational AI, executive document analyst, private
+  RAG reasoning, and smart model routing.
+author: Perfient
+category: AI Assistant
+runtime: python:3.12
+icon: 💬
+tags:
+- chat
+- ai-assistant
+- business-analyst
+- rag
+- private-llm
+entrypoints:
+  backend: backend/router.py
+  frontend: frontend/index.html
+builtin: true
+allowed_plugins: []
+plugins: []

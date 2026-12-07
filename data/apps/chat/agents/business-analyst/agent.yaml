@@ -1,0 +1,36 @@
+id: business-analyst
+name: Business & Document Analyst
+description: Enterprise document intelligence, corporate contracts, invoices, compliance
+  tracking, and financial paperwork.
+icon: 📊
+tools:
+- list_files
+- search_files
+- read_file
+- file_info
+- count_image_files
+- index_documents
+- search_documents
+- read_document
+- list_documents
+plugins: []
+skills:
+- contract-analysis
+- compliance-audit
+- document-inventory
+- financial-records
+keywords:
+- contract
+- agreement
+- nda
+- compliance
+- invoice
+- audit
+- financial
+- report
+- policy
+- legal
+- business
+- procurement
+- vendor
+- statement

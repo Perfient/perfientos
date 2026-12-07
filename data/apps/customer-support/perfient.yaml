@@ -1,0 +1,24 @@
+id: customer-support
+name: Customer Support
+version: 1.0.0
+description: AI-assisted customer helpdesk, real-time visitor chat widget, grounded
+  knowledge base Q&A, and human escalation queue.
+author: Perfient
+category: Customer Service
+runtime: python:3.12
+icon: 🎧
+tags:
+- support
+- tickets
+- chat-widget
+- rag
+- escalation
+entrypoints:
+  backend: backend/router.py
+  frontend: frontend/index.html
+  widget: frontend/widget.js
+builtin: false
+allowed_plugins:
+- imap-engine
+plugins:
+- imap-engine

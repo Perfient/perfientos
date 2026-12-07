@@ -1,0 +1,16 @@
+storage:
+  read:
+    - /data/photos
+  write:
+    - /app-data/photos
+models:
+  chat:
+    - Qwen2.5-VL-7B-Instruct-GGUF
+network:
+  outbound: false
+  allowed_hosts: []
+tools:
+  - list_files
+  - read_file
+  - count_image_files
+human_approval_required: []

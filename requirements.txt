@@ -1,0 +1,18 @@
+# PerfientOS Core Runtime Dependencies
+# Shared by deployment/docker/core.Dockerfile and local Python 3.12+ environments.
+fastapi
+uvicorn
+requests
+httpx
+pydantic
+python-multipart
+PyYAML
+pypdf
+pytesseract
+Pillow
+python-pam; sys_platform == "linux"
+docker==7.1.0
+cryptography
+passlib
+aiohttp
+beautifulsoup4

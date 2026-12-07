@@ -1,0 +1,62 @@
+# Linux Perfient Box Hardware Appliance Overlay
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.appliance.yml up -d
+# Optional OpenWrt router profile:
+#   docker compose -f docker-compose.yml -f docker-compose.appliance.yml --profile router up -d
+
+services:
+  perfient-core-os:
+    environment:
+      - HOST_ROOT=/host-root
+      - ENABLE_APPLIANCE_WATCHDOGS=${ENABLE_APPLIANCE_WATCHDOGS:-1}
+      - CODE_STORAGE_HOST_PATH=${CODE_STORAGE_HOST_PATH:-/mnt/storage/8tb_archive}
+      - PERFIENT_LOCAL_DOMAIN=${PERFIENT_LOCAL_DOMAIN:-http://perfientbox.local}
+    volumes:
+      - ./.env:/app-config/.env:ro
+      # The core adds/removes managed per-app subdomain proxies when apps install.
+      - ./deployment/tunnel/frpc.toml:/app-config/frpc.toml:rw
+      - ./openwrt_config:/openwrt_config:rw
+      - /mnt/storage/8tb_archive/AI_Output:/mnt/storage/8tb_archive/AI_Output
+      - /:/host-root:rw
+      - /var/run/dbus/system_bus_socket:/var/run/dbus/system_bus_socket:ro
+      - /run/dbus/system_bus_socket:/run/dbus/system_bus_socket:ro
+      - /run/NetworkManager:/run/NetworkManager:ro
+      - /run/wpa_supplicant:/run/wpa_supplicant:ro
+      - /sys:/host-sys:rw
+      - /proc:/host-proc:ro
+      # Box-user auth against the host's Ubuntu accounts (PAM).
+      - /etc/passwd:/etc/passwd:ro
+      - /etc/shadow:/etc/shadow:rw
+      - /etc/group:/etc/group:ro
+      - /etc/pam.d:/etc/pam.d:ro
+    # Root is required to create the first Ubuntu user and to read /etc/shadow for PAM.
+    user: "0:0"
+    privileged: true
+
+  # Opt-in only: OpenWrt runs in the HOST network namespace and installs its own
+  # nftables firewall (inet fw4) there, which rejects inbound traffic on the setup
+  # hotspot interface. Started on demand by the backend when the user selects
+  # gateway/repeater routing mode, or via `--profile router`.
+  perfient-network-gate:
+    profiles: [router]
+    image: openwrt/rootfs:latest
+    container_name: perfient_router_core
+    restart: unless-stopped
+    privileged: true
+    network_mode: host
+    tty: true
+    stdin_open: true
+    entrypoint: ["/sbin/init"]
+    volumes:
+      - ./openwrt_config:/etc/config:rw
+    cap_add:
+      - NET_ADMIN
+      - SYS_MODULE
+
+volumes:
+  perfient-storage:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: /mnt/storage/8tb_archive

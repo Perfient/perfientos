@@ -1,0 +1,46 @@
+id: coding
+name: Software Engineer
+description: Autonomous code analysis, syntax checking, debugging, refactoring, and codebase engineering.
+icon: "💻"
+tools:
+  - list_files
+  - search_files
+  - read_file
+  - file_info
+  - count_image_files
+  - index_documents
+  - search_documents
+  - read_document
+  - list_documents
+plugins: []
+skills:
+  - code-syntax-check
+  - code-refactor
+  - code-architecture
+  - codebase-review
+keywords:
+  - review
+  - codebase
+  - unused
+  - code
+  - coding
+  - syntax
+  - error
+  - errors
+  - bug
+  - bugs
+  - python
+  - javascript
+  - typescript
+  - compile
+  - compilation
+  - debug
+  - debugging
+  - refactor
+  - refactoring
+  - function
+  - class
+  - script
+  - server.py
+  - test
+  - tests

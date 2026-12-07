@@ -1,0 +1,18 @@
+id: media
+name: Creative Studio
+version: 1.0.0
+description: Hardware-accelerated local image generation, visual styling, marketing assets, and generative design.
+author: Perfient
+category: Creative Media
+runtime: python:3.12
+icon: 🎨
+tags:
+  - media
+  - creative-studio
+  - image-generation
+  - stable-diffusion
+  - visual-design
+entrypoints:
+  backend: backend/router.py
+  frontend: frontend/index.html
+builtin: true

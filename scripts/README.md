@@ -1,0 +1,64 @@
+# PerfientOS Utility Scripts
+
+Cross-platform helper scripts for configuring, launching, packaging, and maintaining PerfientOS across Windows, macOS, and Linux.
+
+## Script Summary
+
+| Script | Purpose | Platforms |
+| :--- | :--- | :--- |
+| `setup.py` | Interactive + `--defaults` setup wizard that lets you choose an open-source agent runtime (`perfient`, `gaia`, `hermes`, `openhands`) and inference engine, auto-generates optional service secrets (also configurable in App Hub -> Plugins -> SearXNG), collects optional variables, and updates `.env`. | Windows, macOS, Linux |
+| `bootstrap-env.py` | Non-interactive secret generator that creates `.env` from `.env.example` (if missing) and ensures `SEARXNG_SECRET` is populated (plus `GAIA_API_KEY` / `HERMES_API_KEY` only when matching `AGENT_RUNTIME` is set). | Windows, macOS, Linux |
+| `start-stack.sh` | Runs `bootstrap-env.py` and starts the Docker Compose stack (`docker compose up -d --build`, or passes custom Compose args including `-f data/inference/<engine>/docker-compose.yml`). | macOS, Linux, Windows (Git Bash / WSL) |
+| `repack_all_apps.py` | Rebuilds installable `.zip` archives in `data/apps/packages/` for every App Hub app under `data/apps/` containing a `perfient.yaml`. | Windows, macOS, Linux |
+| `update_app_knowledge_base.py` | Introspects app models, AST scanner rules, and extension APIs to regenerate `docs/CREATE_APP_KNOWLEDGE_BASE.md` (`--check` / `--watch`). | Windows, macOS, Linux |
+
+---
+
+## Usage Examples
+
+### 1. Configure `.env` (`setup.py`)
+
+**Interactive wizard (Windows PowerShell / macOS / Linux):**
+```powershell
+python scripts/setup.py
+```
+
+**Non-interactive defaults (auto-generates secrets, preserves existing `.env` values):**
+```powershell
+python scripts/setup.py --defaults
+```
+
+**Linux Perfient Box appliance pre-configuration:**
+```bash
+python3 scripts/setup.py --appliance
+```
+
+*(For secret-only generation without prompts, `python scripts/bootstrap-env.py` also remains supported.)*
+
+### 2. One-Command Startup (`start-stack.sh`)
+
+```bash
+# Portable desktop stack (Windows Git Bash / macOS / Linux)
+sh scripts/start-stack.sh
+
+# Linux Perfient Box hardware appliance overlay
+sh scripts/start-stack.sh -f docker-compose.yml -f docker-compose.appliance.yml up -d --build
+```
+
+### 3. Repack App Hub `.zip` Packages (`repack_all_apps.py`)
+
+Run after editing any app inside `data/apps/<app-id>/`:
+
+```bash
+python scripts/repack_all_apps.py
+```
+
+### 4. Regenerate or Verify Developer Docs (`update_app_knowledge_base.py`)
+
+```bash
+# Regenerate docs/CREATE_APP_KNOWLEDGE_BASE.md
+python scripts/update_app_knowledge_base.py
+
+# Check whether docs/CREATE_APP_KNOWLEDGE_BASE.md is up to date (CI check)
+python scripts/update_app_knowledge_base.py --check
+```

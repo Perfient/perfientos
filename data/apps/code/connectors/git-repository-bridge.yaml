@@ -1,0 +1,7 @@
+id: git-repository-bridge
+name: Git Version Control Bridge
+type: vcs
+description: Connects Code Studio to private Git remotes (GitHub, GitLab, Gitea) without exposing SSH keys or access tokens.
+endpoint_url: https://api.github.com
+auth_type: vault
+secret_key_ref: PERFIENT_GIT_PERSONAL_ACCESS_TOKEN

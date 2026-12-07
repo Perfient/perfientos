@@ -1,0 +1,16 @@
+id: vllm
+name: vLLM OpenAI Server
+license: Apache-2.0
+description: High-throughput GPU OpenAI-compatible inference engine for continuous batching and production workloads.
+docker_image: vllm/vllm-openai:latest
+port: 8000
+endpoint: http://vllm:8000/v1
+health_url: http://vllm:8000/health
+install_compose: data/inference/vllm/docker-compose.yml
+capabilities:
+  - chat
+  - embeddings
+  - high_throughput_gpu
+recommended_models:
+  - Qwen/Qwen2.5-7B-Instruct
+  - Qwen/Qwen2.5-Coder-7B-Instruct

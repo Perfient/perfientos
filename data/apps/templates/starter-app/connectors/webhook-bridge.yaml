@@ -1,0 +1,11 @@
+id: webhook-bridge
+name: CRM Webhook Bridge
+type: webhook
+description: Delivers ticket escalation events to third-party CRM platforms (HubSpot, Zendesk, Linear).
+endpoint_url: https://api.perfient.local/crm/webhooks
+http_method: POST
+auth_type: bearer_token_vault
+secret_key_ref: PERFIENT_SUPPORT_CRM_WEBHOOK_SECRET
+retry_policy:
+  max_retries: 3
+  backoff_factor: 2

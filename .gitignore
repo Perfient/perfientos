@@ -1,0 +1,29 @@
+# Environment secrets
+.env
+.env.*
+!.env.example
+
+# Python caches & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+
+# Runtime databases, logs, and generated local state
+*.sqlite3*
+*.log
+cookies.txt
+data/.secrets/
+data/.sandboxes/
+data/interconnections.json
+data/apps/apps/
+openwrt_config/
+storage/
+models/
+
+# OS & build artifacts
+.DS_Store
+Thumbs.db
+*.tar.gz

@@ -1,0 +1,23 @@
+id: hermes
+name: Nous Research Hermes Agent
+description: Optional MIT-licensed autonomous agent (`NousResearch/hermes-agent`) with persistent memory, dynamic skill creation, and OpenAI-compatible API server (`data/agents/hermes/docker-compose.yml`).
+icon: 🪽
+runtime: docker
+license: MIT
+optional: true
+install_compose: data/agents/hermes/docker-compose.yml
+endpoint: http://hermes:8642/v1
+keywords:
+  - hermes
+  - autonomous
+  - memory
+  - skills
+  - tools
+tools:
+  - web_search
+  - read_file
+  - list_files
+  - write_file
+  - run_command
+plugins:
+  - searxng

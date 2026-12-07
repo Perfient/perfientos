@@ -1,0 +1,18 @@
+id: ollama
+name: Ollama
+license: MIT
+description: Simple local LLM runner with one-command model pulls and an OpenAI-compatible API.
+docker_image: ollama/ollama:latest
+port: 11434
+endpoint: http://ollama:11434/v1
+health_url: http://ollama:11434/api/tags
+install_compose: data/inference/ollama/docker-compose.yml
+capabilities:
+  - chat
+  - vision
+  - embeddings
+  - gguf
+recommended_models:
+  - qwen2.5:7b
+  - qwen2.5-coder:7b
+  - nomic-embed-text

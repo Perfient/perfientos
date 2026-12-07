@@ -1,0 +1,22 @@
+id: openhands
+name: OpenHands Developer Agent
+description: Optional MIT-licensed autonomous software engineering agent (`All-Hands-AI/OpenHands`) installable via `data/agents/openhands/docker-compose.yml`.
+icon: 🛠️
+runtime: docker
+license: MIT
+optional: true
+install_compose: data/agents/openhands/docker-compose.yml
+endpoint: http://openhands:3000
+keywords:
+  - openhands
+  - coding
+  - engineering
+  - repository
+  - tools
+tools:
+  - read_file
+  - write_file
+  - run_command
+  - web_search
+plugins:
+  - searxng

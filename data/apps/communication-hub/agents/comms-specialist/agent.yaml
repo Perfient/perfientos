@@ -1,0 +1,21 @@
+id: comms-specialist
+name: Communications Specialist
+description: Autonomous communications officer responsible for sending, reading, and monitoring email correspondence with human approval checkpoints.
+icon: mail
+tools:
+  - send_email
+  - list_email_messages
+  - read_inbox_emails
+  - get_inbox_email
+  - sync_inbox
+skills:
+  - email-dispatch
+  - email-inbox-triage
+keywords:
+  - email
+  - mail
+  - inbox
+  - unread
+  - alert
+  - notify
+  - message

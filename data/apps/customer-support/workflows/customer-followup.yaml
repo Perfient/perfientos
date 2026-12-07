@@ -1,0 +1,27 @@
+id: customer-support-followup
+name: Customer Satisfaction Follow-up
+description: Automated post-resolution satisfaction survey and feedback collection.
+category: Customer Support
+initial_step: check_resolution_status
+steps:
+- id: check_resolution_status
+  name: Check Ticket Status
+  type: condition
+  config:
+    field: status
+    equals: resolved
+  next_step: send_survey
+- id: send_survey
+  name: Generate Satisfaction Survey
+  type: model
+  config:
+    task: chat
+    system_prompt: Compose a friendly 2-question feedback email for the customer.
+  next_step: null
+trigger_type: event
+event_trigger: ticket_resolved
+output_destination:
+  type: webhook
+  path: /api/v1/customer-feedback
+  label: Customer Support Webhook
+  description: Dispatches automated satisfaction survey to customer contact endpoint.

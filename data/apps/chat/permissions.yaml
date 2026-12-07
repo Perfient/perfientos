@@ -1,0 +1,31 @@
+storage:
+  read:
+  - /data/documents
+  - /data/knowledge-base
+  write:
+  - /app-data/chat
+models:
+  chat:
+  - Qwen2.5-VL-7B-Instruct-GGUF
+  - gpt-4o
+  - claude-3-5-sonnet
+  - deepseek-r1
+  embeddings:
+  - nomic-embed-text-v1.5-GGUF
+network:
+  outbound: true
+  allowed_hosts:
+  - localhost
+  - 127.0.0.1
+  - postfix
+  - mail.perfient.local
+  - smtp.gmail.com
+  - imap.gmail.com
+  - outlook.office365.com
+tools:
+- search_documents
+- read_document
+- list_documents
+- file_info
+human_approval_required: []
+allowed_plugins: []

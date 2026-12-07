@@ -1,0 +1,6 @@
+id: exif-enrichment-service
+name: EXIF Tag Parser Bridge
+type: metadata
+description: Local image parser service for location reverse-geocoding and lens data.
+endpoint_url: http://127.0.0.1:8081/api/photos/meta
+auth_type: local_internal

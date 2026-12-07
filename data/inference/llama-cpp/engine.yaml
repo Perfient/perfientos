@@ -1,0 +1,19 @@
+id: llama-cpp
+name: llama.cpp Server
+license: MIT
+description: Lightweight C++ GGUF inference server supporting CPU, Vulkan, Metal, and CUDA execution with an OpenAI-compatible API.
+docker_image: ghcr.io/ggml-org/llama.cpp:server
+port: 8080
+endpoint: http://llama-cpp:8080/v1
+health_url: http://llama-cpp:8080/health
+install_compose: data/inference/llama-cpp/docker-compose.yml
+capabilities:
+  - chat
+  - vision
+  - embeddings
+  - gguf
+recommended_models:
+  - Qwen2.5-VL-7B-Instruct-GGUF
+  - Qwen2.5-Coder-7B-Instruct-GGUF
+  - Gemma-4-E4B-it-GGUF
+  - nomic-embed-text-v1.5-GGUF

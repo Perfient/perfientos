@@ -1,0 +1,31 @@
+storage:
+  read:
+    - /app-data/communication-hub
+  write:
+    - /app-data/communication-hub
+
+models:
+  chat:
+    - default
+
+network:
+  outbound: true
+  allowed_hosts:
+    - localhost
+    - 127.0.0.1
+    - postfix
+    - mail.perfient.local
+    - smtp.gmail.com
+    - imap.gmail.com
+    - smtp.office365.com
+    - outlook.office365.com
+
+tools:
+  - send_email
+  - list_email_messages
+  - read_inbox_emails
+  - get_inbox_email
+  - sync_inbox
+
+human_approval_required:
+  - send_external_email

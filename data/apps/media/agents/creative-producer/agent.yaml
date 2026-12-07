@@ -1,0 +1,19 @@
+id: creative-producer
+name: Creative Producer & Visual Designer
+description: Generative media specialist that formulates visual prompts, styles marketing banners, and controls local diffusion engines.
+icon: 🎨
+tools:
+  - list_files
+  - read_file
+  - count_image_files
+skills:
+  - visual-asset-generation
+  - prompt-styling
+keywords:
+  - media
+  - image
+  - generate
+  - banner
+  - design
+  - visual
+  - creative

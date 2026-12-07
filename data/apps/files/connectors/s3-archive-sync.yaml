@@ -1,0 +1,7 @@
+id: s3-archive-sync
+name: S3 Cold Storage Archive Bridge
+type: storage
+description: Encrypted cloud object storage sync for long-term immutable archives.
+endpoint_url: https://s3.amazonaws.com
+auth_type: vault
+secret_key_ref: PERFIENT_S3_ARCHIVE_CREDENTIALS

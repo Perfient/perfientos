@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Perfient Box — Wireless Setup</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --canvas: #f8fafc;
+      --card-bg: #ffffff;
+      --line: #e2e8f0;
+      --ink: #0f172a;
+      --muted: #64748b;
+      --accent: #2563eb;
+      --accent-hover: #1d4ed8;
+      --success: #16a34a;
+      --danger: #dc2626;
+      --soft: #f1f5f9;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--canvas);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      padding: 16px;
+    }
+    .card {
+      width: min(440px, 100%);
+      padding: 28px 24px;
+      border: 1px solid var(--line);
+      border-radius: 20px;
+      background: var(--card-bg);
+      box-shadow: 0 20px 40px -15px rgba(0, 0, 0, 0.08);
+    }
+    .brand-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 20px;
+    }
+    .logo {
+      font-size: 22px;
+      font-weight: 800;
+      letter-spacing: -0.04em;
+      color: var(--ink);
+      text-decoration: none;
+    }
+    .logo span { color: #10b981; }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 4px 10px;
+      background: #eff6ff;
+      color: #2563eb;
+      border-radius: 999px;
+      border: 1px solid #dbeafe;
+    }
+    h1 {
+      font-size: 19px;
+      font-weight: 700;
+      margin-bottom: 6px;
+      letter-spacing: -0.02em;
+    }
+    p.sub {
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.5;
+      margin-bottom: 24px;
+    }
+    .field-group {
+      margin-bottom: 18px;
+    }
+    label {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+    .rescan-btn {
+      background: none;
+      border: none;
+      color: var(--accent);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 4px;
+    }
+    .rescan-btn:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    select, input[type="text"], input[type="password"] {
+      width: 100%;
+      height: 46px;
+      padding: 0 14px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      font-size: 14px;
+      background: #fff;
+      color: var(--ink);
+      outline: none;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    select:focus, input:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+    }
+    .input-wrapper {
+      position: relative;
+    }
+    .toggle-pwd {
+      position: absolute;
+      right: 12px;
+      top: 50%;
+      transform: translateY(-50%);
+      background: none;
+      border: none;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 4px 6px;
+    }
+    button.submit-btn {
+      width: 100%;
+      height: 48px;
+      margin-top: 10px;
+      border: none;
+      border-radius: 10px;
+      background: var(--ink);
+      color: #fff;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: background 0.15s ease, transform 0.05s ease;
+    }
+    button.submit-btn:hover:not(:disabled) {
+      background: #27272a;
+    }
+    button.submit-btn:active:not(:disabled) {
+      transform: scale(0.99);
+    }
+    button.submit-btn:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+    .status-box {
+      margin-top: 16px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      font-size: 13px;
+      line-height: 1.4;
+      display: none;
+    }
+    .status-box.error {
+      display: block;
+      background: #fef2f2;
+      border: 1px solid #fee2e2;
+      color: var(--danger);
+    }
+    .status-box.success {
+      display: block;
+      background: #f0fdf4;
+      border: 1px solid #dcfce7;
+      color: var(--success);
+    }
+    .status-box.connecting {
+      display: block;
+      background: #eff6ff;
+      border: 1px solid #dbeafe;
+      color: var(--accent);
+    }
+    .spinner {
+      width: 16px;
+      height: 16px;
+      border: 2px solid rgba(255, 255, 255, 0.3);
+      border-top-color: #fff;
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+    }
+    .spinner-dark {
+      width: 14px;
+      height: 14px;
+      border: 2px solid rgba(0, 0, 0, 0.15);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+      display: inline-block;
+      vertical-align: middle;
+      margin-right: 6px;
+    }
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+    .footer-note {
+      margin-top: 20px;
+      text-align: center;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .footer-note a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="brand-row">
+      <a class="logo" href="http://perfientbox.local">perfient<span>.</span></a>
+      <span class="badge" id="hotspot-badge">
+        <span style="font-size:8px;">●</span> Wi-Fi 6E Onboarding
+      </span>
+    </div>
+
+    <h1>Connect to your Wi-Fi</h1>
+    <p class="sub" id="box-sub">Select your local wireless network below so Perfient Box can lock onto your network and register across your home loop.</p>
+
+    <form id="wifi-form" autocomplete="off">
+      <div class="field-group">
+        <label for="wifi-ssid-select">
+          <span>Wireless Network (SSID)</span>
+          <button type="button" class="rescan-btn" id="rescan-btn">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 21h5v-5"/></svg>
+            Rescan
+          </button>
+        </label>
+        <select id="wifi-ssid-select" required>
+          <option value="" disabled selected>Scanning for networks…</option>
+        </select>
+      </div>
+
+      <div class="field-group hidden" id="manual-ssid-group">
+        <label for="manual-ssid">Network Name (SSID)</label>
+        <input id="manual-ssid" type="text" placeholder="Enter hidden Wi-Fi network name" autocomplete="off" />
+      </div>
+
+      <div class="field-group" id="pwd-group">
+        <label for="wifi-password">Wi-Fi Password</label>
+        <div class="input-wrapper">
+          <input id="wifi-password" type="password" placeholder="Enter Wi-Fi password" autocomplete="current-password" />
+          <button type="button" class="toggle-pwd" id="toggle-pwd-btn">Show</button>
+        </div>
+      </div>
+
+      <button class="submit-btn" id="submit-btn" type="submit">
+        <span>Connect to Wi-Fi</span>
+      </button>
+
+      <div class="status-box" id="status-box" role="alert"></div>
+    </form>
+
+    <div class="footer-note" id="footer-note">
+      After connecting, the temporary setup hotspot will turn off and the box will be available at <br />
+      <strong><a id="mdns-link" href="http://perfientbox.local">http://perfientbox.local</a></strong>
+    </div>
+  </div>
+
+  <script>
+    const ssidSelect = document.getElementById('wifi-ssid-select');
+    const manualGroup = document.getElementById('manual-ssid-group');
+    const manualInput = document.getElementById('manual-ssid');
+    const pwdInput = document.getElementById('wifi-password');
+    const togglePwdBtn = document.getElementById('toggle-pwd-btn');
+    const rescanBtn = document.getElementById('rescan-btn');
+    const submitBtn = document.getElementById('submit-btn');
+    const statusBox = document.getElementById('status-box');
+    const wifiForm = document.getElementById('wifi-form');
+    let isConnecting = false;
+
+    // Password visibility toggle
+    togglePwdBtn.addEventListener('click', () => {
+      const isPwd = pwdInput.type === 'password';
+      pwdInput.type = isPwd ? 'text' : 'password';
+      togglePwdBtn.textContent = isPwd ? 'Hide' : 'Show';
+    });
+
+    // Handle manual SSID option
+    ssidSelect.addEventListener('change', () => {
+      if (ssidSelect.value === '__manual__') {
+        manualGroup.classList.remove('hidden');
+        manualInput.required = true;
+        manualInput.focus();
+      } else {
+        manualGroup.classList.add('hidden');
+        manualInput.required = false;
+        if (pwdInput.value === '') pwdInput.focus();
+      }
+    });
+
+    async function scanNetworks() {
+      rescanBtn.disabled = true;
+      rescanBtn.innerHTML = '<span class="spinner-dark"></span> Scanning…';
+      try {
+        const res = await fetch('/api/device/hotspot/scan');
+        const data = await res.json();
+        const networks = data.networks || [];
+
+        ssidSelect.innerHTML = '';
+        if (networks.length === 0) {
+          const opt = document.createElement('option');
+          opt.value = '';
+          opt.disabled = true;
+          opt.selected = true;
+          opt.textContent = 'No wireless networks found';
+          ssidSelect.appendChild(opt);
+        } else {
+          const placeholder = document.createElement('option');
+          placeholder.value = '';
+          placeholder.disabled = true;
+          placeholder.selected = true;
+          placeholder.textContent = 'Select your Wi-Fi network…';
+          ssidSelect.appendChild(placeholder);
+
+          networks.forEach(net => {
+            const opt = document.createElement('option');
+            opt.value = net.ssid;
+            const signalBars = net.signal >= 75 ? '●●●●' : (net.signal >= 50 ? '●●●○' : '●●○○');
+            opt.textContent = `${net.ssid} (${signalBars} ${net.security || 'WPA2/WPA3'})`;
+            ssidSelect.appendChild(opt);
+          });
+        }
+
+        // Add option for hidden / manual network
+        const manualOpt = document.createElement('option');
+        manualOpt.value = '__manual__';
+        manualOpt.textContent = '＋ Join hidden or other network…';
+        ssidSelect.appendChild(manualOpt);
+      } catch (err) {
+        ssidSelect.innerHTML = '<option value="" disabled selected>Unable to scan networks</option><option value="__manual__">＋ Enter network manually…</option>';
+      } finally {
+        rescanBtn.disabled = false;
+        rescanBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 21h5v-5"/></svg> Rescan';
+      }
+    }
+
+    rescanBtn.addEventListener('click', scanNetworks);
+
+    wifiForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (isConnecting) return;
+
+      let ssid = ssidSelect.value;
+      if (ssid === '__manual__') {
+        ssid = manualInput.value.trim();
+      }
+      if (!ssid) {
+        statusBox.className = 'status-box error';
+        statusBox.textContent = 'Please choose or type a Wi-Fi network name.';
+        return;
+      }
+
+      const password = pwdInput.value;
+      isConnecting = true;
+      submitBtn.disabled = true;
+      submitBtn.innerHTML = '<span class="spinner"></span> <span>Connecting to ' + ssid + '…</span>';
+
+      statusBox.className = 'status-box connecting';
+      statusBox.textContent = 'Connecting box to "' + ssid + '". Setup hotspot will turn off momentarily…';
+
+      try {
+        const res = await fetch('/api/device/hotspot/connect', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ssid, password })
+        });
+        const data = await res.json();
+
+        if (!res.ok) {
+          throw new Error(data.detail || 'Could not connect to Wi-Fi network.');
+        }
+
+        statusBox.className = 'status-box success';
+        statusBox.innerHTML = '<strong>Successfully connected!</strong><br>The setup hotspot is shutting down. Reconnect your device to <strong>' + ssid + '</strong> and open <a href="http://perfientbox.local" style="color:var(--success);font-weight:bold;">http://perfientbox.local</a>.';
+
+        submitBtn.innerHTML = '<span>Connected ✓</span>';
+
+        // Attempt redirect after 4 seconds
+        setTimeout(() => {
+          window.location.href = 'http://perfientbox.local';
+        }, 4000);
+      } catch (err) {
+        isConnecting = false;
+        submitBtn.disabled = false;
+        submitBtn.innerHTML = '<span>Connect to Wi-Fi</span>';
+        statusBox.className = 'status-box error';
+        statusBox.textContent = err.message || 'Connection failed. Please check password and retry.';
+      }
+    });
+
+    // Check hotspot status & initialize scan
+    async function init() {
+      try {
+        const res = await fetch('/api/device/hotspot/status');
+        if (res.ok) {
+          const data = await res.json();
+          if (data.box_name) {
+            document.title = `${data.box_name} — Wireless Setup`;
+            const badge = document.getElementById('hotspot-badge');
+            if (badge && data.ssid) {
+              badge.textContent = `● Hotspot: ${data.ssid}`;
+            }
+          }
+        }
+      } catch (_) {}
+      scanNetworks();
+    }
+
+    init();
+  </script>
+</body>
+</html>

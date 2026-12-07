@@ -1,0 +1,19 @@
+id: code
+name: Code Studio
+version: 1.0.0
+description: Interactive development environment, sandboxed code execution, syntax validation, and autonomous software refactoring.
+author: Perfient
+category: Developer Tools
+runtime: python:3.12
+icon: 💻
+tags:
+  - code
+  - software-engineering
+  - refactor
+  - syntax-check
+  - ide
+entrypoints:
+  backend: backend/router.py
+  frontend: frontend/index.html
+  compose: docker-compose.yml
+builtin: true

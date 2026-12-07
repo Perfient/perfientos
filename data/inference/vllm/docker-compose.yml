@@ -1,0 +1,37 @@
+# Optional user-installed inference engine: vLLM (Apache-2.0 License)
+# Requires NVIDIA or ROCm GPU runtime on Linux hosts.
+# Usage:
+#   docker compose -f docker-compose.yml -f data/inference/vllm/docker-compose.yml up -d
+
+services:
+  vllm:
+    image: vllm/vllm-openai:latest
+    container_name: vllm
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${VLLM_HOST_PORT:-8000}:8000"
+    command:
+      - "--model"
+      - "${VLLM_MODEL:-Qwen/Qwen2.5-7B-Instruct}"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8000"
+    volumes:
+      - vllm-cache:/root/.cache/huggingface
+    networks:
+      - default
+      - gaia-backend
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+volumes:
+  vllm-cache:
+
+networks:
+  gaia-backend:
+    name: perfient-gaia-backend

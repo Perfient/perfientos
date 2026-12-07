@@ -1,0 +1,18 @@
+id: research-analyst
+name: Research Analyst
+description: Engine-agnostic research and document synthesis agent powered by your configured local inference engine (llama.cpp, Lemonade, Ollama, vLLM) or OpenRouter.
+icon: 📚
+runtime: native
+optional: false
+keywords:
+  - research
+  - analysis
+  - documents
+  - rag
+  - summary
+tools:
+  - read_file
+  - list_files
+  - web_search
+plugins:
+  - searxng

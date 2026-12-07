@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Customer Support Portal — PerfientOS</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="support-container">
+    <header class="support-header">
+      <div class="brand">
+        <span class="icon">🎧</span>
+        <div>
+          <h2>Customer Support Desk</h2>
+          <p class="subtitle">AI-grounded live assistance & escalation management</p>
+        </div>
+      </div>
+      <div class="status-badge">
+        <span class="indicator online"></span> Agent Active
+      </div>
+    </header>
+
+    <div class="support-grid">
+      <section class="card queue-panel">
+        <h3>Live Inquiries & Escalation Queue</h3>
+        <div id="queue-list" class="queue-list">
+          <div class="queue-item unread">
+            <div class="item-header">
+              <span class="sender">Visitor #8412</span>
+              <span class="timestamp">2m ago</span>
+            </div>
+            <p class="preview">Question regarding SLA commitments on enterprise tier...</p>
+            <div class="actions">
+              <button class="btn btn-primary btn-sm">Take Over</button>
+              <button class="btn btn-secondary btn-sm">Auto-Resolve</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card widget-preview-panel">
+        <h3>Embeddable Widget Preview</h3>
+        <p class="description">Copy and paste this snippet to embed the support agent on your company website:</p>
+        <pre><code>&lt;script src="https://box.perfient.com/apps/customer-support/widget.js" data-app-id="customer-support"&gt;&lt;/script&gt;</code></pre>
+        <div class="preview-box">
+          <div class="chat-mockup">
+            <div class="chat-mockup-header">Perfient Support Bot</div>
+            <div class="chat-mockup-body">
+              <div class="msg bot">Hello! How can I assist you with Perfient products today?</div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+  <script src="widget.js"></script>
+</body>
+</html>

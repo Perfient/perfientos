@@ -1,0 +1,6 @@
+id: lemonade-diffusion-bridge
+name: Local Diffusion Accelerator Bridge
+type: image_generation
+description: Connects to local hardware-accelerated diffusion engines (FLUX.1-schnell, stable-diffusion.cpp).
+endpoint_url: http://lemonade:13305/v1/images/generations
+auth_type: local_internal

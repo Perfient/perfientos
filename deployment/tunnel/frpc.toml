@@ -1,0 +1,25 @@
+# Reverse Proxy Tunnel Client Configuration (Optional: `docker compose --profile tunnel up -d`)
+# Values are expanded at runtime from `.env` via FRP's `{{ .Envs.* }}` template syntax.
+serverAddr = "{{ .Envs.FRP_SERVER_ADDR }}"
+serverPort = {{ .Envs.FRP_SERVER_PORT }}
+loginFailExit = false
+
+# Authentication layer: must match your remote FRPS token
+auth.method = "token"
+auth.token = "{{ .Envs.FRP_AUTH_TOKEN }}"
+
+[[proxies]]
+name = "perfient_production_gateway"
+type = "http"
+localIP = "system_portal"
+localPort = 80
+subdomain = "{{ .Envs.FRP_SUBDOMAIN }}"
+transport.useEncryption = true
+transport.useCompression = true
+
+[[proxies]]
+name = "perfient_secure_ssh_tunnel"
+type = "tcp"
+localIP = "host.docker.internal"
+localPort = 22
+remotePort = {{ .Envs.FRP_SSH_REMOTE_PORT }}

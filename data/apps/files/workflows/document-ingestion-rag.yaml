@@ -1,0 +1,27 @@
+id: document-ingestion-rag
+name: Document Ingestion & RAG Vectorization
+description: Automatically scans private folder drops, extracts text content, and
+  vectorizes for local AI search.
+category: Storage
+initial_step: scan_incoming_folder
+steps:
+- id: scan_incoming_folder
+  name: Discover Incoming Documents
+  type: tool
+  config:
+    tool: list_files
+    path_arg: folder_path
+  next_step: parse_text
+- id: parse_text
+  name: Parse Document Content
+  type: tool
+  config:
+    tool: read_document
+  next_step: null
+trigger_type: event
+event_trigger: file_uploaded
+output_destination:
+  type: storage
+  path: /data/Storage/VectorStore
+  label: Perfient Vector Store & Knowledge Base
+  description: Extracts full text embeddings and registers in private RAG catalog.

@@ -1,0 +1,170 @@
+services:
+  perfient-core-os:
+    build:
+      context: .
+      dockerfile: deployment/docker/core.Dockerfile
+    container_name: core_os_backend
+    restart: unless-stopped
+    ports:
+      - "8081:5001"
+    environment:
+      - DATA_DIR=/data
+      - COOKIE_SECURE=${COOKIE_SECURE:-1}
+      - ENABLE_APPLIANCE_WATCHDOGS=${ENABLE_APPLIANCE_WATCHDOGS:-0}
+      - PERFIENT_LOCAL_DOMAIN=${PERFIENT_LOCAL_DOMAIN:-http://localhost}
+      - PERFIENT_PUBLIC_BASE_URL=${PERFIENT_PUBLIC_BASE_URL:-}
+      - PERFIENT_CUSTOM_APP_DOMAIN=${PERFIENT_CUSTOM_APP_DOMAIN:-box.perfient.com}
+      - INFERENCE_ENGINE=${INFERENCE_ENGINE:-auto}
+      - INFERENCE_BASE_URL=${INFERENCE_BASE_URL:-}
+      - LLAMA_CPP_URL=${LLAMA_CPP_URL:-http://llama-cpp:8080/v1/chat/completions}
+      - OLLAMA_URL=${OLLAMA_URL:-http://ollama:11434/v1/chat/completions}
+      - VLLM_URL=${VLLM_URL:-http://vllm:8000/v1/chat/completions}
+      - LEMONADE_CHAT_URL=${LEMONADE_CHAT_URL:-http://lemonade:13305/v1/chat/completions}
+      - IMAGE_API_URL=${IMAGE_API_URL:-}
+      - IMAGE_EDIT_API_URL=${IMAGE_EDIT_API_URL:-}
+      - IMAGE_MODEL=${IMAGE_MODEL:-FLUX.1-schnell}
+      - EMBEDDING_MODEL_NAME=${EMBEDDING_MODEL_NAME:-nomic-embed-text-v1.5-GGUF}
+      - CHAT_MODEL_NAME=${CHAT_MODEL_NAME:-Qwen2.5-VL-7B-Instruct-GGUF}
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
+      - OPENROUTER_DEFAULT_MODEL=${OPENROUTER_DEFAULT_MODEL:-anthropic/claude-3.5-sonnet}
+      - AGENT_RUNTIME=${AGENT_RUNTIME:-perfient}
+      - AGENT_BASE_URL=${AGENT_BASE_URL:-}
+      - AGENT_API_KEY=${AGENT_API_KEY:-}
+      - HERMES_CHAT_URL=${HERMES_CHAT_URL:-http://hermes:8642/v1/chat/completions}
+      - HERMES_API_KEY=${HERMES_API_KEY:-}
+      - GAIA_CHAT_URL=${GAIA_CHAT_URL:-http://gaia:8080/v1/chat/completions}
+      - GAIA_API_KEY=${GAIA_API_KEY:-}
+      - GAIA_AGENT_MODEL=${GAIA_AGENT_MODEL:-gaia}
+      - CODE_RUNNER_IMAGE=perfient-code-runner:local
+      - CODE_STORAGE_HOST_PATH=${CODE_STORAGE_HOST_PATH:-}
+      - FRP_SERVER_ADDR=${FRP_SERVER_ADDR:-}
+      - FRP_SERVER_PORT=${FRP_SERVER_PORT:-7000}
+      - FRP_AUTH_TOKEN=${FRP_AUTH_TOKEN:-}
+      - FRP_SUBDOMAIN=${FRP_SUBDOMAIN:-}
+      - FRP_SSH_REMOTE_PORT=${FRP_SSH_REMOTE_PORT:-6000}
+      - WEB_RESEARCH_GATEWAY_URL=http://perfient-web-gateway:8090
+      - SEARXNG_URL=http://perfient-searxng:8080
+      - SEARXNG_SECRET=${SEARXNG_SECRET:-}
+      - CHAT_DB_PATH=/app-data/chats.sqlite3
+      - PERFIENT_DATA_ROOT=/opt/perfient/data
+      - EXTENSION_DATA_DIR=/opt/perfient/data
+      - AGENTS_DIR=/opt/perfient/data/agents
+      - SKILLS_DIR=/opt/perfient/data/skills
+      - PLUGINS_DIR=/opt/perfient/data/plugins
+      - PERFIENT_APPS_DIR=/opt/perfient/data/apps
+      - PYTHONPATH=/app:/opt/perfient/data
+    depends_on:
+      perfient-web-gateway:
+        condition: service_started
+      perfient-searxng:
+        condition: service_started
+    volumes:
+      - ./src:/app
+      - ./docs:/docs:ro
+      - ./frontend:/frontend:ro
+      - ./data:/opt/perfient/data:rw
+      - ./data/apps:/app-apps:rw
+      - perfient-data:/app-data
+      - perfient-storage:/data
+      # Allow App Hub runtime sandboxes when Docker socket is available.
+      - /var/run/docker.sock:/var/run/docker.sock
+    working_dir: /app
+    networks:
+      - default
+      - perfient-apps
+      - gaia-backend
+      - web-gateway-core
+
+  perfient-web-gateway:
+    build:
+      context: .
+      dockerfile: deployment/docker/web-gateway.Dockerfile
+    container_name: perfient_web_gateway
+    restart: unless-stopped
+    ports:
+      - "8090:8090"
+    expose:
+      - "8090"
+    networks:
+      - web-gateway-core
+      - perfient-apps
+      - default
+    depends_on:
+      perfient-searxng:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 5s
+
+  # Unmodified upstream SearXNG (AGPL-3.0-or-later, https://github.com/searxng/searxng)
+  # configured solely via data/plugins/searxng/settings.yml. No published host port.
+  perfient-searxng:
+    image: ghcr.io/searxng/searxng:${SEARXNG_VERSION:-2026.10.4-d48c4b555}
+    container_name: perfient_searxng
+    restart: unless-stopped
+    environment:
+      - SEARXNG_SECRET=${SEARXNG_SECRET:-}
+      - SEARXNG_BASE_URL=http://perfient-searxng:8080/
+      - SEARXNG_PORT=8080
+      - SEARXNG_BIND_ADDRESS=0.0.0.0
+    volumes:
+      - ./data/plugins/searxng/settings.yml:/etc/searxng/settings.yml:ro
+      - searxng_data:/var/cache/searxng
+    expose:
+      - "8080"
+    networks:
+      - web-gateway-core
+
+  # Opt-in reverse proxy tunnel: `docker compose --profile tunnel up -d`
+  perfient-tunnel-client:
+    profiles: [tunnel]
+    image: snowdreamtech/frpc:latest
+    container_name: perfient_tunnel_client
+    restart: always
+    environment:
+      - FRP_SERVER_ADDR=${FRP_SERVER_ADDR:-}
+      - FRP_SERVER_PORT=${FRP_SERVER_PORT:-7000}
+      - FRP_AUTH_TOKEN=${FRP_AUTH_TOKEN:-}
+      - FRP_SUBDOMAIN=${FRP_SUBDOMAIN:-mybox}
+      - FRP_SSH_REMOTE_PORT=${FRP_SSH_REMOTE_PORT:-6000}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./deployment/tunnel/frpc.toml:/etc/frp/frpc.toml
+    depends_on:
+      - perfient-portal
+    networks:
+      - default
+      - perfient-apps
+
+  perfient-portal:
+    image: nginx:alpine
+    container_name: system_portal
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    volumes:
+      - ./frontend:/usr/share/nginx/html:ro
+      - ./deployment/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    networks:
+      - default
+      - perfient-apps
+      - gaia-backend
+
+volumes:
+  perfient-data:
+  perfient-storage:
+  searxng_data:
+
+networks:
+  perfient-apps:
+    name: perfient-apps
+  gaia-backend:
+    name: perfient-gaia-backend
+    internal: true
+  web-gateway-core:
+    name: perfient-web-gateway-core
+    internal: true

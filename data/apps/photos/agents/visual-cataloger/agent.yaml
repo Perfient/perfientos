@@ -1,0 +1,18 @@
+id: visual-cataloger
+name: Visual Media Cataloger
+description: Organizes private photo galleries, extracts date/camera EXIF tags, and generates album collections.
+icon: 📷
+tools:
+  - list_files
+  - read_file
+  - count_image_files
+skills:
+  - photo-metadata-extraction
+  - timeline-indexing
+keywords:
+  - photos
+  - album
+  - gallery
+  - metadata
+  - exif
+  - timeline

@@ -1,0 +1,23 @@
+id: gaia
+name: AMD GAIA Agent Runtime
+description: Optional MIT-licensed autonomous agent runtime (`amd/gaia`) installable via `data/agents/gaia/docker-compose.yml`.
+icon: ⚡
+runtime: docker
+license: MIT
+optional: true
+install_compose: data/agents/gaia/docker-compose.yml
+endpoint: http://gaia:8080/v1
+keywords:
+  - gaia
+  - autonomous
+  - browser
+  - rag
+  - tools
+tools:
+  - web_search
+  - read_file
+  - list_files
+  - write_file
+  - run_command
+plugins:
+  - searxng

@@ -1,0 +1,29 @@
+id: photo-album-curation
+name: Automated Album Curation
+description: Inspects recently uploaded media, creates chronological album metadata,
+  and flags best shots.
+category: Media
+initial_step: discover_recent_photos
+steps:
+- id: discover_recent_photos
+  name: Locate Recent Photos
+  type: tool
+  config:
+    tool: count_image_files
+  next_step: generate_album_title
+- id: generate_album_title
+  name: Generate Album Title & Story
+  type: model
+  config:
+    task: chat
+    system_prompt: You are a visual curator. Propose a short evocative album name
+      and description based on the provided event date and media context.
+  next_step: null
+trigger_type: event
+event_trigger: photo_batch_uploaded
+schedule: 0 22 * * 0
+output_destination:
+  type: storage
+  path: /data/Photos/Albums
+  label: 'Photos App: /data/Photos/Albums'
+  description: Generates curated smart photo albums with timeline highlights.

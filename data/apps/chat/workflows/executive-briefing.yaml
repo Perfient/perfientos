@@ -1,0 +1,30 @@
+id: executive-document-brief
+name: Executive Document Briefing
+description: Extracts key corporate agreements, synthesizes strategic risk points,
+  and drafts an executive brief.
+category: AI Assistant
+initial_step: scan_agreements
+steps:
+- id: scan_agreements
+  name: Locate Relevant Contracts & Agreements
+  type: tool
+  config:
+    tool: search_documents
+    query_arg: topic
+  next_step: summarize_risks
+- id: summarize_risks
+  name: Synthesize Findings & Risk Analysis
+  type: model
+  config:
+    task: chat
+    system_prompt: You are an executive risk and business analyst. Synthesize key
+      obligations and risks into an executive brief.
+  next_step: null
+trigger_type: scheduled
+schedule: 0 9 * * 1-5
+output_destination:
+  type: storage
+  path: /data/Documents/Executive_Briefs
+  label: 'Perfient Storage: /data/Documents/Executive_Briefs'
+  description: Saves generated executive brief in markdown format and delivers in-chat
+    summary.

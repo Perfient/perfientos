@@ -1,0 +1,44 @@
+id: customer-support-triage
+name: Inbound Ticket Triage & Routing
+description: Evaluates inbound customer tickets, checks knowledge base, and flags
+  high-urgency issues.
+category: Customer Support
+initial_step: evaluate_sentiment
+steps:
+- id: evaluate_sentiment
+  name: Evaluate Inquiry & Sentiment
+  type: model
+  config:
+    task: chat
+    system_prompt: 'Analyze customer message tone and assign priority: Low, Medium,
+      High.'
+  next_step: search_kb
+- id: search_kb
+  name: Search Knowledge Base
+  type: tool
+  config:
+    tool: search_documents
+    query_arg: customer_message
+  next_step: draft_response
+- id: draft_response
+  name: Draft Agent Response
+  type: model
+  config:
+    task: chat
+    system_prompt: Compose a polite grounded response using knowledge base search
+      results.
+  next_step: approval_gate
+- id: approval_gate
+  name: Support Lead Approval Checkpoint
+  type: approval
+  config:
+    prompt: Confirm drafted customer reply before sending.
+  next_step: null
+trigger_type: event
+event_trigger: ticket_created
+output_destination:
+  type: notification
+  path: /api/support/triage-queue
+  label: Triage Alert & Ticket Queue
+  description: Routes prioritized ticket to on-duty support representative with pre-drafted
+    response.

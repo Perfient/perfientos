@@ -1,0 +1,27 @@
+id: media-generation-pipeline
+name: Automated Marketing Banner Pipeline
+description: Expands marketing copy into visual creative prompts and orchestrates
+  local image rendering.
+category: Creative Media
+initial_step: expand_prompt
+steps:
+- id: expand_prompt
+  name: Expand Copy to Visual Prompt
+  type: model
+  config:
+    task: chat
+    system_prompt: You are a creative advertising director. Expand the provided marketing
+      slogan into a high-detail generative diffusion prompt.
+  next_step: render_preview
+- id: render_preview
+  name: Generate Visual Candidate
+  type: tool
+  config:
+    tool: count_image_files
+  next_step: null
+trigger_type: manual
+output_destination:
+  type: storage
+  path: /data/Media/Generations
+  label: 'Perfient Media Gallery: /data/Media/Generations'
+  description: Saves high-resolution rendered banner creatives and prompt metadata.

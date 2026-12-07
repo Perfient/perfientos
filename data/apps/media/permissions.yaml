@@ -1,0 +1,20 @@
+storage:
+  read:
+    - /data/media
+    - /data/output
+  write:
+    - /app-data/media
+    - /data/media/generated
+models:
+  chat:
+    - Qwen2.5-VL-7B-Instruct-GGUF
+  embeddings:
+    - nomic-embed-text-v1.5-GGUF
+network:
+  outbound: false
+  allowed_hosts: []
+tools:
+  - list_files
+  - read_file
+  - count_image_files
+human_approval_required: []

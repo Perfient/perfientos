@@ -1,0 +1,44 @@
+# Optional user-installed inference engine: Lemonade Server (Apache-2.0)
+# Usage:
+#   docker compose -f docker-compose.yml -f data/inference/lemonade/docker-compose.yml up -d
+# With Linux AMD ROCm/Vulkan GPU passthrough (standalone):
+#   docker compose -f docker-compose.yml -f data/inference/lemonade/docker-compose.amd-gpu.yml up -d
+
+services:
+  lemonade:
+    image: ghcr.io/lemonade-sdk/lemonade-server:latest
+    container_name: lemonade
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${LEMONADE_HOST_PORT:-13305}:13305"
+    environment:
+      - LEMONADE_THREADS=8
+      - LEMONADE_LLAMA_ARGS=--batch-size 256 --ubatch-size 64 --ctx-size 65536 --flash-attn
+      - LLAMA_ARG_BATCH=256
+      - LLAMA_ARG_UBATCH=64
+      - LLAMA_ARG_CTX_SIZE=65536
+      - LLAMA_ARG_FLASH_ATTN=1
+    volumes:
+      - lemonade-cache:/opt/lemonade/.cache/huggingface
+      - lemonade-llama:/opt/lemonade/llama
+      - lemonade-data:/opt/lemonade/.cache/lemonade
+      - lemonade-config:/opt/lemonade/.config/lemonade
+    networks:
+      - gaia-backend
+      - default
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:13305/live"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+volumes:
+  lemonade-cache:
+  lemonade-llama:
+  lemonade-data:
+  lemonade-config:
+
+networks:
+  gaia-backend:
+    name: perfient-gaia-backend

@@ -1,0 +1,37 @@
+# Optional user-installed agent runtime: AMD GAIA (MIT License)
+# Combine with your chosen inference engine overlay, e.g.:
+#   docker compose -f docker-compose.yml -f data/inference/lemonade/docker-compose.yml -f data/agents/gaia/docker-compose.yml up -d --build
+
+services:
+  gaia:
+    build:
+      context: ./data/agents/gaia
+      dockerfile: Dockerfile
+    container_name: gaia
+    restart: unless-stopped
+    environment:
+      - GAIA_API_KEY=${GAIA_API_KEY:?Set GAIA_API_KEY in .env}
+      - GAIA_HOME=/gaia-data
+      - GAIA_ALLOWED_PATHS=/data
+      - GAIA_AUTO_APPROVE_TOOLS=1
+      - LEMONADE_BASE_URL=${INFERENCE_BASE_URL:-http://lemonade:13305/api/v1}
+      - LEMONADE_MODEL=${CHAT_MODEL_NAME:-Qwen2.5-VL-7B-Instruct-GGUF}
+    volumes:
+      - gaia-data:/gaia-data
+      - perfient-storage:/data:rw
+    networks:
+      - gaia-backend
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=5)"]
+      interval: 20s
+      timeout: 6s
+      retries: 6
+      start_period: 90s
+
+volumes:
+  gaia-data:
+  perfient-storage:
+
+networks:
+  gaia-backend:
+    name: perfient-gaia-backend

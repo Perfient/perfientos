@@ -1,0 +1,21 @@
+id: document-curator
+name: Document Curator & Storage Specialist
+description: Automated assistant that inventories files, catalogs enterprise records, and organizes private storage.
+icon: 📁
+tools:
+  - list_files
+  - read_file
+  - search_files
+  - list_documents
+  - search_documents
+  - read_document
+skills:
+  - storage-indexing
+  - document-classification
+keywords:
+  - files
+  - storage
+  - inventory
+  - catalog
+  - organize
+  - documents

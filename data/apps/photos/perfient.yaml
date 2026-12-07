@@ -1,0 +1,17 @@
+id: photos
+name: Photo Vault
+version: 1.0.0
+description: Private media gallery, timeline organizer, EXIF metadata catalog, and secure visual storage.
+author: Perfient
+category: Media
+runtime: python:3.12
+icon: 📷
+tags:
+  - photos
+  - gallery
+  - visual-cataloger
+  - exif
+entrypoints:
+  backend: backend/router.py
+  frontend: frontend/index.html
+builtin: true

@@ -1,0 +1,17 @@
+id: files
+name: File Manager
+version: 1.0.0
+description: Private document explorer, categorized storage management, document indexing for private RAG, and file security.
+author: Perfient
+category: Storage
+runtime: python:3.12
+icon: 📁
+tags:
+  - storage
+  - file-manager
+  - document-curator
+  - rag
+entrypoints:
+  backend: backend/router.py
+  frontend: frontend/index.html
+builtin: true

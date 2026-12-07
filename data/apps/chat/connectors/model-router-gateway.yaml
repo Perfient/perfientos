@@ -1,0 +1,7 @@
+id: model-router-gateway
+name: Private LLM Model Gateway
+type: ai_gateway
+description: Routes inference requests across local hardware acceleration and approved external model endpoints.
+endpoint_url: http://lemonade:13305/v1
+auth_type: vault
+secret_key_ref: PERFIENT_AI_GATEWAY_TOKEN

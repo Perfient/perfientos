@@ -1,0 +1,12 @@
+PerfientOS
+Copyright (c) 2026 Perfient Technologies.
+
+PerfientOS is source-available software licensed under the
+Business Source License 1.1 (BSL 1.1). See the LICENSE file in the root of
+this repository for full licensing terms, commercial subscription requirements
+(€99/month per organization for Production Use), and the Apache License 2.0
+Change License.
+
+Third-party components, optional container images, Python libraries, and default
+open-weight models are licensed separately under their respective open-source
+licenses. See THIRD_PARTY_NOTICES.md for complete attributions and license texts.

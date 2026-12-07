@@ -1,0 +1,22 @@
+id: lemonade
+name: Lemonade Server
+license: Apache-2.0
+description: Optional local LLM, vision, embedding, and diffusion server with Vulkan, ROCm, and NPU acceleration.
+docker_image: ghcr.io/lemonade-sdk/lemonade-server:latest
+port: 13305
+endpoint: http://lemonade:13305/v1
+health_url: http://lemonade:13305/live
+install_compose: data/inference/lemonade/docker-compose.yml
+capabilities:
+  - chat
+  - vision
+  - embeddings
+  - image_generation
+  - npu
+  - gpu
+recommended_models:
+  - Qwen2.5-VL-7B-Instruct-GGUF
+  - Qwen2.5-Coder-7B-Instruct-GGUF
+  - Gemma-4-E4B-it-GGUF
+  - FLUX.1-schnell
+  - nomic-embed-text-v1.5-GGUF

@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Perfient Box — Sign in</title>
+  <style>
+    :root { color-scheme: light; --canvas:#ffffff; --line:#e9e9e9; --ink:#242424; --muted:#858585; --soft:#f7f7f7; --accent:#b93c31; }
+    * { box-sizing: border-box; }
+    body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; background:var(--canvas); color:var(--ink); font-family:"Aptos","Segoe UI Variable","Segoe UI",sans-serif; padding:20px; }
+    .card { width:min(380px,100%); padding:26px; border:1px solid var(--line); border-radius:16px; background:#fff; box-shadow:0 16px 48px #0001; }
+    .logo { display:flex; align-items:center; min-height:36px; margin-bottom:6px; color:var(--ink); font-size:21px; font-weight:800; letter-spacing:-.04em; text-decoration:none; }
+    .logo span { color:#78c99a; }
+    p.sub { margin:6px 0 20px; color:var(--muted); font-size:13px; line-height:1.4; }
+    label { display:block; margin:14px 0 6px; font-size:13px; font-weight:600; }
+    input { width:100%; min-height:42px; padding:0 12px; border:1px solid var(--line); border-radius:9px; font:inherit; }
+    .password-wrapper { position:relative; width:100%; display:flex; align-items:center; }
+    .password-wrapper input { padding-right:40px; }
+    .toggle-password {
+      position:absolute;
+      right:8px;
+      top:50%;
+      transform:translateY(-50%);
+      background:transparent;
+      border:0;
+      padding:4px;
+      cursor:pointer;
+      color:var(--muted);
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      line-height:1;
+      border-radius:4px;
+    }
+    .toggle-password:hover { color:var(--ink); }
+    button.submit { width:100%; min-height:44px; margin-top:20px; border:0; border-radius:9px; background:#222; color:#fff; font:inherit; font-weight:600; cursor:pointer; }
+    button.submit:disabled { opacity:.6; cursor:default; }
+    button.secondary { width:100%; min-height:40px; margin-top:8px; border:1px solid var(--line); border-radius:9px; background:transparent; color:var(--ink); font:inherit; font-size:13px; font-weight:600; cursor:pointer; }
+    button.secondary:hover { background:var(--soft); }
+    .tfa-input { text-align:center; font-size:22px; letter-spacing:0.3em; font-weight:700; font-family:monospace,sans-serif; }
+    .notice { min-height:18px; margin-top:12px; font-size:12px; color:var(--accent); }
+    .hidden { display:none; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <a class="logo" href="https://perfient.com" aria-label="Perfient home">perfient<span>.</span></a>
+
+    <p class="sub" id="setup-sub">Create the first account for this box, or claim an existing Ubuntu account on the device by entering its current password.</p>
+    <p class="sub hidden" id="login-sub">Sign in with your box account.</p>
+    <p class="sub hidden" id="tfa-sub">Two-Factor Authentication is enabled. Enter the 6-digit code from your authenticator app.</p>
+
+    <form id="auth-form" autocomplete="off">
+      <label for="username">Username</label>
+      <input id="username" name="username" autocomplete="username" required />
+      <label for="password">Password</label>
+      <div class="password-wrapper">
+        <input id="password" name="password" type="password" autocomplete="current-password" required />
+        <button type="button" class="toggle-password" id="toggle-password-btn" aria-label="Show password" title="Show password">
+          <svg class="eye-icon" id="eye-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+            <circle cx="12" cy="12" r="3"></circle>
+          </svg>
+        </button>
+      </div>
+      <button class="submit" id="submit-btn" type="submit">Sign in</button>
+      <div class="notice" id="notice" role="alert"></div>
+    </form>
+
+    <form id="tfa-form" class="hidden" autocomplete="off">
+      <label for="tfa-code">Verification Code</label>
+      <input id="tfa-code" name="tfa_code" class="tfa-input" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" placeholder="000000" required />
+      <button class="submit" id="tfa-submit-btn" type="submit">Verify & Sign in</button>
+      <button class="secondary" id="tfa-back-btn" type="button">Back to sign in</button>
+      <div class="notice" id="tfa-notice" role="alert"></div>
+    </form>
+  </div>
+
+  <script>
+    let needsSetup = false;
+    let tfaTicket = null;
+    const form = document.getElementById('auth-form');
+    const submitBtn = document.getElementById('submit-btn');
+    const notice = document.getElementById('notice');
+    const togglePasswordBtn = document.getElementById('toggle-password-btn');
+    const passwordInput = document.getElementById('password');
+    const eyeIcon = document.getElementById('eye-icon');
+
+    const tfaForm = document.getElementById('tfa-form');
+    const tfaCodeInput = document.getElementById('tfa-code');
+    const tfaSubmitBtn = document.getElementById('tfa-submit-btn');
+    const tfaNotice = document.getElementById('tfa-notice');
+    const tfaBackBtn = document.getElementById('tfa-back-btn');
+    const tfaSub = document.getElementById('tfa-sub');
+    const loginSub = document.getElementById('login-sub');
+    const setupSub = document.getElementById('setup-sub');
+
+    const eyeOpenSvg = '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle>';
+    const eyeSlashSvg = '<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line>';
+
+    if (togglePasswordBtn && passwordInput && eyeIcon) {
+      togglePasswordBtn.addEventListener('click', () => {
+        const isPassword = passwordInput.type === 'password';
+        passwordInput.type = isPassword ? 'text' : 'password';
+        eyeIcon.innerHTML = isPassword ? eyeSlashSvg : eyeOpenSvg;
+        const label = isPassword ? 'Hide password' : 'Show password';
+        togglePasswordBtn.setAttribute('aria-label', label);
+        togglePasswordBtn.setAttribute('title', label);
+      });
+    }
+
+    async function verifySessionAndRedirect() {
+      let authenticated = false;
+      for (let attempt = 0; attempt < 10; attempt++) {
+        const statusResponse = await fetch('/api/auth/status', { cache: 'no-store' });
+        const status = await statusResponse.json();
+        if (statusResponse.ok && status.authenticated) {
+          authenticated = true;
+          break;
+        }
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      if (!authenticated) {
+        throw new Error('Sign-in succeeded, but this browser did not retain the session cookie. Check the browser cookie settings and try again.');
+      }
+      window.location.replace('/');
+    }
+
+    async function init() {
+      try {
+        const res = await fetch('/api/auth/status');
+        const data = await res.json();
+        needsSetup = !!data.needs_setup;
+      } catch (_) { needsSetup = false; }
+      setupSub.classList.toggle('hidden', !needsSetup);
+      loginSub.classList.toggle('hidden', needsSetup);
+      tfaSub.classList.add('hidden');
+      submitBtn.textContent = needsSetup ? 'Create account' : 'Sign in';
+      passwordInput.setAttribute('autocomplete', needsSetup ? 'new-password' : 'current-password');
+    }
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      notice.textContent = '';
+      submitBtn.disabled = true;
+      const username = document.getElementById('username').value.trim();
+      const password = document.getElementById('password').value;
+      const url = needsSetup ? '/api/auth/setup' : '/api/auth/login';
+      try {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username, password })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Something went wrong');
+
+        if (data.tfa_required) {
+          tfaTicket = data.tfa_ticket;
+          form.classList.add('hidden');
+          loginSub.classList.add('hidden');
+          setupSub.classList.add('hidden');
+          tfaSub.classList.remove('hidden');
+          tfaForm.classList.remove('hidden');
+          tfaCodeInput.value = '';
+          tfaNotice.textContent = '';
+          tfaSubmitBtn.disabled = false;
+          setTimeout(() => tfaCodeInput.focus(), 50);
+          return;
+        }
+
+        await verifySessionAndRedirect();
+      } catch (error) {
+        notice.textContent = error.message;
+        submitBtn.disabled = false;
+      }
+    });
+
+    tfaBackBtn.addEventListener('click', () => {
+      tfaTicket = null;
+      tfaForm.classList.add('hidden');
+      tfaSub.classList.add('hidden');
+      form.classList.remove('hidden');
+      loginSub.classList.remove('hidden');
+      submitBtn.disabled = false;
+      notice.textContent = '';
+      passwordInput.value = '';
+      passwordInput.focus();
+    });
+
+    tfaForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      tfaNotice.textContent = '';
+      tfaSubmitBtn.disabled = true;
+      const code = tfaCodeInput.value.trim();
+      try {
+        const res = await fetch('/api/auth/tfa/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ tfa_ticket: tfaTicket, code })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Invalid verification code');
+        await verifySessionAndRedirect();
+      } catch (error) {
+        tfaNotice.textContent = error.message;
+        tfaSubmitBtn.disabled = false;
+      }
+    });
+
+    init();
+  </script>
+</body>
+</html>
