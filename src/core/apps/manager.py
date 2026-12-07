@@ -105,6 +105,8 @@ class AppManager:
 
         self._mounted_routers = {}
 
+        self._mounted_frontends: dict[str, str] = {}
+
         self._fastapi_app = None
 
         self._init_db()
@@ -124,6 +126,8 @@ class AppManager:
         ignored_dirs = {"packages", "templates", ".sandboxes", "plugins", "__pycache__"}
 
         disk_app_ids = set()
+
+        newly_registered: list[str] = []
 
 
 
@@ -213,6 +217,8 @@ class AppManager:
 
                         )
 
+                    newly_registered.append(app_id)
+
                     logger.info("Auto-registered app package found on disk: %s", app_id)
 
             except Exception as exc:
@@ -244,6 +250,18 @@ class AppManager:
         except Exception as exc:
 
             logger.warning("Error cleaning up stale installed_apps DB entries: %s", exc)
+
+        if self._fastapi_app and newly_registered:
+
+            for app_id in newly_registered:
+
+                try:
+
+                    self.mount_app_routes(app_id, self._fastapi_app)
+
+                except Exception as exc:
+
+                    logger.warning("Could not mount newly discovered app %s: %s", app_id, exc)
 
 
 
@@ -524,6 +542,12 @@ class AppManager:
 
 
         # 4. Trigger hot-reload of platform components
+
+        if manifest.id in self._mounted_routers or manifest.id in self._mounted_frontends:
+
+            self.unmount_app_routes(manifest.id)
+
+            self.mount_app_routes(manifest.id, reload=True)
 
         self.reload_platform_integrations()
         self.start_app_runtime(manifest.id)
@@ -1088,7 +1112,7 @@ class AppManager:
 
     def mount_installed_apps(self, fastapi_app: Any = None) -> None:
 
-        """Dynamically load and mount backend routers for all enabled apps."""
+        """Dynamically load and mount backend routers and frontends for all enabled apps."""
 
         if fastapi_app:
 
@@ -1100,6 +1124,8 @@ class AppManager:
 
             return
 
+        self._sync_disk_apps()
+
         for p in self.get_enabled_app_paths():
 
             app_id = p.name if isinstance(p, Path) else str(p)
@@ -1108,17 +1134,70 @@ class AppManager:
 
 
 
-    def get_app_module(self, app_id: str | Path) -> Any | None:
+    def _load_manifest_dict(self, app_dir: Path) -> dict[str, Any]:
+        manifest_file = app_dir / "perfient.yaml"
+        if not manifest_file.is_file():
+            return {}
+        try:
+            data = yaml.safe_load(manifest_file.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
+    def _resolve_backend_entrypoint(self, app_dir: Path) -> tuple[Path | None, str]:
+        mdata = self._load_manifest_dict(app_dir)
+        backend_spec = (mdata.get("entrypoints") or {}).get("backend")
+        router_var = "router"
+        candidate: Path | None = None
+        if isinstance(backend_spec, str) and backend_spec.strip():
+            raw = backend_spec.strip()
+            if ":" in raw:
+                rel_part, var_part = raw.rsplit(":", 1)
+                if var_part.strip():
+                    router_var = var_part.strip()
+            else:
+                rel_part = raw
+            resolved = (app_dir / rel_part.strip()).resolve()
+            try:
+                resolved.relative_to(app_dir.resolve())
+                if resolved.is_file():
+                    candidate = resolved
+            except ValueError:
+                candidate = None
+        if candidate is None:
+            default_router = app_dir / "backend" / "router.py"
+            if default_router.is_file():
+                candidate = default_router
+        return candidate, router_var
+
+    def _resolve_frontend_dir(self, app_dir: Path) -> Path | None:
+        mdata = self._load_manifest_dict(app_dir)
+        frontend_spec = (mdata.get("entrypoints") or {}).get("frontend")
+        if isinstance(frontend_spec, str) and frontend_spec.strip():
+            resolved = (app_dir / frontend_spec.strip()).resolve()
+            try:
+                resolved.relative_to(app_dir.resolve())
+                target_dir = resolved if resolved.is_dir() else resolved.parent
+                if target_dir.is_dir():
+                    return target_dir
+            except ValueError:
+                pass
+        default_dir = app_dir / "frontend"
+        return default_dir if default_dir.is_dir() else None
+
+    def get_app_module(self, app_id: str | Path, reload: bool = False) -> Any | None:
         """Dynamically load and return the backend module for an installed app."""
         app_id_str = app_id.name if isinstance(app_id, Path) else str(app_id)
         app_dir = self.apps_dir / app_id_str
-        router_file = app_dir / "backend" / "router.py"
-        if not router_file.is_file():
+        router_file, _ = self._resolve_backend_entrypoint(app_dir)
+        if not router_file or not router_file.is_file():
             return None
         import importlib.util
         import sys
         mod_name = f"perfient_app_{app_id_str.replace('-', '_')}"
-        if mod_name in sys.modules:
+        if reload:
+            sys.modules.pop(mod_name, None)
+        elif mod_name in sys.modules:
             return sys.modules[mod_name]
         spec = importlib.util.spec_from_file_location(mod_name, router_file)
         if not spec or not spec.loader:
@@ -1128,9 +1207,9 @@ class AppManager:
         spec.loader.exec_module(mod)
         return mod
 
-    def mount_app_routes(self, app_id: str | Path, fastapi_app: Any = None) -> bool:
+    def mount_app_routes(self, app_id: str | Path, fastapi_app: Any = None, reload: bool = False) -> bool:
 
-        """Dynamically load and mount backend/router.py for one app."""
+        """Dynamically load and mount backend/router.py and frontend/ static assets for one app."""
 
         app_id_str = app_id.name if isinstance(app_id, Path) else str(app_id)
 
@@ -1153,62 +1232,50 @@ class AppManager:
             return False
 
         app_dir = self.apps_dir / app_id_str
+        if not app_dir.is_dir():
+            return False
+
+        if reload or app_id_str in self._mounted_routers:
+            self.unmount_app_routes(app_id_str, app)
+
+        mounted_any = False
 
         try:
-            mod = self.get_app_module(app_id_str)
-            if not mod:
-                return False
-            router = getattr(mod, "router", None)
+            _, router_var = self._resolve_backend_entrypoint(app_dir)
+            mod = self.get_app_module(app_id_str, reload=reload)
+            router = getattr(mod, router_var, None) if mod else None
 
-            if not router:
-
-                return False
-
-            if app_id_str in self._mounted_routers:
-
-                self.unmount_app_routes(app_id_str, app)
-
-            app.include_router(router)
-
-            self._mounted_routers[app_id_str] = router
-
-            logger.info("Dynamically mounted backend router for app '%s' (%d routes)", app_id_str, len(router.routes))
-
-            frontend_dir = app_dir / "frontend"
-
-            if frontend_dir.is_dir() and hasattr(app, "mount"):
-
-                try:
-
-                    from starlette.staticfiles import StaticFiles
-
-                    mount_path = f"/apps/{app_id_str}"
-
-                    if not any(getattr(r, "path", None) == mount_path for r in getattr(app, "routes", [])):
-
-                        app.mount(mount_path, StaticFiles(directory=str(frontend_dir), html=True), name=f"app_{app_id_str.replace('-', '_')}_static")
-
-                        logger.info("Mounted static frontend assets for app '%s' at %s", app_id_str, mount_path)
-
-                except Exception as static_exc:
-
-                    logger.debug("Could not mount static frontend for app %s: %s", app_id_str, static_exc)
-
-            return True
-
+            if router:
+                app.include_router(router)
+                self._mounted_routers[app_id_str] = router
+                mounted_any = True
+                logger.info("Dynamically mounted backend router for app '%s' (%d routes)", app_id_str, len(router.routes))
         except Exception as exc:
-
             logger.error("Failed to dynamically mount router for app '%s': %s", app_id_str, exc)
 
-            return False
+        frontend_dir = self._resolve_frontend_dir(app_dir)
+        if frontend_dir and hasattr(app, "mount"):
+            try:
+                from starlette.staticfiles import StaticFiles
+
+                mount_path = f"/apps/{app_id_str}"
+                if not any(getattr(r, "path", None) == mount_path for r in getattr(app, "routes", [])):
+                    app.mount(mount_path, StaticFiles(directory=str(frontend_dir), html=True), name=f"app_{app_id_str.replace('-', '_')}_static")
+                    logger.info("Mounted static frontend assets for app '%s' at %s", app_id_str, mount_path)
+                self._mounted_frontends[app_id_str] = mount_path
+                mounted_any = True
+            except Exception as static_exc:
+                logger.debug("Could not mount static frontend for app %s: %s", app_id_str, static_exc)
+
+        return mounted_any
 
 
 
     def unmount_app_routes(self, app_id: str | Path, fastapi_app: Any = None) -> bool:
 
-        app_id = app_id.name if isinstance(app_id, Path) else str(app_id)
+        """Dynamically remove backend and frontend routes for an uninstalled or disabled app."""
 
-        """Dynamically remove routes for an uninstalled or disabled app."""
+        app_id = app_id.name if isinstance(app_id, Path) else str(app_id)
 
         app = fastapi_app or self._fastapi_app
 
@@ -1224,35 +1291,39 @@ class AppManager:
 
                 app = None
 
-        if not app or app_id not in self._mounted_routers:
+        if not app or (app_id not in self._mounted_routers and app_id not in self._mounted_frontends):
 
             return False
 
         router = self._mounted_routers.pop(app_id, None)
-
-        if not router:
-
-            return False
+        mount_path = self._mounted_frontends.pop(app_id, f"/apps/{app_id}")
 
         try:
 
-            router_routes_list = list(router.routes)
+            router_routes_list = list(router.routes) if router else []
+
+            def _keep_route(r: Any) -> bool:
+                if r in router_routes_list:
+                    return False
+                if getattr(r, "path", None) == mount_path:
+                    return False
+                return True
 
             if hasattr(app, "router") and hasattr(app.router, "routes"):
-                app.router.routes = [r for r in app.router.routes if r not in router_routes_list]
+                app.router.routes = [r for r in app.router.routes if _keep_route(r)]
             elif hasattr(app, "routes"):
                 try:
-                    app.routes = [r for r in app.routes if r not in router_routes_list]
+                    app.routes = [r for r in app.routes if _keep_route(r)]
                 except AttributeError:
                     pass
 
-            logger.info("Dynamically unmounted backend router for app '%s'", app_id)
+            logger.info("Dynamically unmounted routes for app '%s'", app_id)
 
             return True
 
         except Exception as exc:
 
-            logger.error("Failed to unmount router for app '%s': %s", app_id, exc)
+            logger.error("Failed to unmount routes for app '%s': %s", app_id, exc)
 
             return False
 
@@ -1303,7 +1374,7 @@ class AppManager:
 
 
 
-        # 3. Dynamic Router Mounting / Unmounting
+        # 3. Dynamic Router & Frontend Mounting / Unmounting
 
         try:
 
@@ -1315,7 +1386,9 @@ class AppManager:
 
                 enabled_apps = {p.name if isinstance(p, Path) else str(p) for p in self.get_enabled_app_paths()}
 
-                for mounted_id in list(self._mounted_routers.keys()):
+                mounted_ids = set(self._mounted_routers.keys()) | set(self._mounted_frontends.keys())
+
+                for mounted_id in mounted_ids:
 
                     if mounted_id not in enabled_apps:
 
@@ -1323,7 +1396,7 @@ class AppManager:
 
                 for app_id in enabled_apps:
 
-                    if app_id not in self._mounted_routers:
+                    if app_id not in self._mounted_routers and app_id not in self._mounted_frontends:
 
                         self.mount_app_routes(app_id, app)
 

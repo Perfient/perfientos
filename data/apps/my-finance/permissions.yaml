@@ -1,0 +1,13 @@
+storage:
+  read:
+    - data/my-finance
+  write:
+    - data/my-finance
+models:
+  chat: []
+  embeddings: []
+network:
+  outbound: false
+  allowed_hosts: []
+tools: []
+human_approval_required: []

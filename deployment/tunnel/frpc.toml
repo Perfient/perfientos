@@ -1,5 +1,5 @@
 # Reverse Proxy Tunnel Client Configuration (Optional: `docker compose --profile tunnel up -d`)
-# Values are expanded at runtime from `.env` via FRP's `{{ .Envs.* }}` template syntax.
+# Values are expanded at runtime from .env via FRP Go template environment variables.
 serverAddr = "{{ .Envs.FRP_SERVER_ADDR }}"
 serverPort = {{ .Envs.FRP_SERVER_PORT }}
 loginFailExit = false

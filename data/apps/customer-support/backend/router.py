@@ -1230,7 +1230,7 @@ def _mark_endpoint_failed(url_prefix: str):
 def _get_embedding(text: str, model_name: str = "nomic-embed-text-v1.5-GGUF") -> List[float]:
     """
     Compute vector embeddings using the configured embedding model.
-    Queries Lemonade / llama.cpp local endpoint, OpenRouter, or falls back to dense subword vectorizer.
+    Queries Lemonade / llama.cpp local endpoint, or falls back to dense subword vectorizer.
     """
     if not text or not text.strip():
         return []
@@ -1285,26 +1285,7 @@ def _get_embedding(text: str, model_name: str = "nomic-embed-text-v1.5-GGUF") ->
         except Exception:
             _mark_endpoint_failed(base_url)
 
-    # 2. Attempt OpenRouter if configured
-    try:
-        box_settings = sdk.settings.get_all()
-        api_key = str(box_settings.get("openrouter_api_key") or os.environ.get("OPENROUTER_API_KEY") or "").strip()
-        if api_key and api_key != "••••••••" and _check_endpoint_available("openrouter"):
-            with httpx.Client(timeout=httpx.Timeout(timeout=3.0, connect=1.0)) as client:
-                resp = client.post(
-                    "https://openrouter.ai/api/v1/embeddings",
-                    headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                    json={"model": "text-embedding-3-small", "input": clean_text}
-                )
-                if resp.status_code == 200:
-                    data = resp.json()
-                    items = data.get("data", [])
-                    if items and "embedding" in items[0]:
-                        return [float(x) for x in items[0]["embedding"]]
-                else:
-                    _mark_endpoint_failed("openrouter")
-    except Exception:
-        _mark_endpoint_failed("openrouter")
+
 
     # 3. Fast deterministic semantic dense subword/n-gram vectorizer
     return _fallback_dense_vector(clean_text)
@@ -1592,30 +1573,27 @@ async def chat_message(payload: VisitorChatRequest, request: Request):
                 max_toks = 800
             temp = float(cfg.get("ai", {}).get("temperature", 0.2))
 
-            box_settings = sdk.settings.get_all()
-            api_key = str(box_settings.get("openrouter_api_key") or os.environ.get("OPENROUTER_API_KEY") or "").strip()
-            is_cloud = "/" in chosen_model or provider == "openrouter"
+            is_cloud = "/" in chosen_model or provider in {"perfient-router", "byok"}
             actual_model_used = chosen_model
 
             try:
-                if is_cloud and api_key and api_key != "••••••••":
-                    # Cloud Frontier model via OpenRouter
+                if is_cloud:
+                    # Cloud / EU Cloud model via Perfient Router (or user BYOK)
                     chunks_acc = []
-                    for event in sdk.ai.stream_openrouter(
+                    for event in sdk.ai.stream_router(
                         prompt=payload.message,
                         model_target=chosen_model,
                         conversation_history=messages_history[:-1],
                         system_prompt=sys_prompt,
                         temperature=temp,
                         max_tokens=max_toks,
-                        api_key=api_key,
                     ):
                         if event.get("type") == "chunk":
                             chunks_acc.append(event.get("text", ""))
                     answer = "".join(chunks_acc).strip() if chunks_acc else ""
                     if not answer:
-                        raise RuntimeError("Frontier model returned empty response")
-                    actual_model_used = f"OpenRouter/{chosen_model}"
+                        raise RuntimeError("Perfient Router model returned empty response")
+                    actual_model_used = chosen_model
                 else:
                     # Local inference
                     local_model = chosen_model if ("/" not in chosen_model and chosen_model != "user.my-local-agent-router") else "Qwen2.5-Coder-7B-Instruct-GGUF"
@@ -1762,7 +1740,7 @@ async def chat_message_stream(payload: VisitorChatRequest, request: Request):
             """, (payload.session_id,)).fetchall()
             messages_history = [{"role": r["role"], "content": r["content"]} for r in reversed(hist_rows)]
 
-        # Stream from Model (OpenRouter if cloud, Lemonade if local)
+        # Stream from Model (Perfient Router if cloud/BYOK, Lemonade if local)
         assembled_chunks = []
         chosen_model = cfg.get("ai", {}).get("model_name") or "user.my-local-agent-router"
         provider = (cfg.get("ai", {}).get("model_provider") or "").lower()
@@ -1776,21 +1754,18 @@ async def chat_message_stream(payload: VisitorChatRequest, request: Request):
         # Background action: formulating response
         yield f"data: {json.dumps({'type': 'status', 'status': 'processing', 'message': 'Formulating response…'})}\n\n"
 
-        box_settings = sdk.settings.get_all()
-        api_key = str(box_settings.get("openrouter_api_key") or os.environ.get("OPENROUTER_API_KEY") or "").strip()
-        is_cloud = "/" in chosen_model or provider == "openrouter"
+        is_cloud = "/" in chosen_model or provider in {"perfient-router", "byok"}
         actual_model_used = chosen_model
 
         try:
-            if is_cloud and api_key and api_key != "••••••••":
-                for event in sdk.ai.stream_openrouter(
+            if is_cloud:
+                for event in sdk.ai.stream_router(
                     prompt=payload.message,
                     model_target=chosen_model,
                     conversation_history=messages_history[:-1],
                     system_prompt=sys_prompt,
                     temperature=temp,
                     max_tokens=max_toks,
-                    api_key=api_key,
                 ):
                     if event.get("type") == "chunk":
                         token = event.get("text", "")
@@ -1798,9 +1773,9 @@ async def chat_message_stream(payload: VisitorChatRequest, request: Request):
                             assembled_chunks.append(token)
                             yield f"data: {json.dumps({'type': 'chunk', 'content': token})}\n\n"
                     elif event.get("type") == "error":
-                        logger.warning(f"OpenRouter stream error: {event.get('message')}")
+                        logger.warning(f"Perfient Router stream error: {event.get('message')}")
                 if assembled_chunks:
-                    actual_model_used = f"OpenRouter/{chosen_model}"
+                    actual_model_used = chosen_model
 
             if not assembled_chunks:
                 # Local fallback or primary local model
@@ -2934,29 +2909,33 @@ def get_widget_sri_hash():
 
 @router.get("/models")
 def get_available_ai_models():
-    """List available Local and Frontier Cloud AI models for Customer Support."""
-    box_settings = sdk.settings.get_all()
-    raw_key = str(box_settings.get("openrouter_api_key") or os.environ.get("OPENROUTER_API_KEY") or "").strip()
-    has_openrouter_key = bool(raw_key and raw_key != "••••••••")
+    """List available Local and EU-compliant Perfient Router models for Customer Support."""
+    from ai.model_registry import model_registry
 
+    has_router = model_registry.has_any_configured_provider()
     local_models = [
         {"id": "user.my-local-agent-router", "name": "⚡ Smart Local (Agent Router)", "badge": "Local Appliance", "provider": "gaia", "recommended": True},
         {"id": "Qwen2.5-Coder-7B-Instruct-GGUF", "name": "💻 Qwen 2.5 Coder 7B", "badge": "Local Appliance", "provider": "gaia"},
         {"id": "Qwen2.5-VL-7B-Instruct-GGUF", "name": "👁️ Qwen 2.5 VL 7B", "badge": "Local Appliance", "provider": "gaia"},
         {"id": "Gemma-4-E4B-it-GGUF", "name": "💎 Gemma 4 E4B", "badge": "Local Appliance", "provider": "gaia"},
     ]
-    cloud_models = [
-        {"id": "google/gemini-2.0-flash-001", "name": "⚡ Gemini 2.0 Flash (Fastest, Recommended)", "badge": "OpenRouter", "provider": "openrouter", "fast": True},
-        {"id": "openai/gpt-4o-mini", "name": "🚀 GPT-4o Mini (Fast & Smart)", "badge": "OpenRouter", "provider": "openrouter", "fast": True},
-        {"id": "anthropic/claude-3.5-sonnet", "name": "🧠 Claude 3.5 Sonnet", "badge": "OpenRouter", "provider": "openrouter"},
-        {"id": "openai/gpt-4o", "name": "✨ GPT-4o", "badge": "OpenRouter", "provider": "openrouter"},
-        {"id": "deepseek/deepseek-chat", "name": "⚡ DeepSeek V3", "badge": "OpenRouter", "provider": "openrouter"},
-        {"id": "meta-llama/llama-3.3-70b-instruct", "name": "🦙 Llama 3.3 70B", "badge": "OpenRouter", "provider": "openrouter"},
-        {"id": "qwen/qwen-2.5-coder-32b-instruct", "name": "💻 Qwen 2.5 Coder 32B", "badge": "OpenRouter", "provider": "openrouter"},
-    ]
+    cloud_models = []
+    for m in model_registry.list_models(enabled_only=True):
+        cost_tag = "Free" if m.is_free else f"{m.input_credit_rate:g}/{m.output_credit_rate:g} cr/1K"
+        cloud_models.append({
+            "id": m.id,
+            "name": f"{m.display_name} · {m.region_tag} · {cost_tag}",
+            "badge": m.region_tag,
+            "provider": "perfient-router",
+            "isFree": m.is_free,
+            "regionTag": m.region_tag,
+            "inputCreditRate": m.input_credit_rate,
+            "outputCreditRate": m.output_credit_rate,
+            "fast": m.is_free,
+        })
     return JSONResponse({
         "local_models": local_models,
         "cloud_models": cloud_models,
-        "openrouter_configured": has_openrouter_key,
-        "recommended_fast_model": "google/gemini-2.0-flash-001" if has_openrouter_key else "user.my-local-agent-router"
+        "perfient_router_configured": has_router,
+        "recommended_fast_model": "perfient/mistral-small-eu-free" if has_router else "user.my-local-agent-router"
     }, headers=_CORS_HEADERS)

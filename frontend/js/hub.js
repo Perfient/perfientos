@@ -9,7 +9,20 @@ if (!window._appMoreDropdownBound) {
     });
 }
 
-function openAppByNameOrId(appId) {
+function openCustomAppInTab(appId, item = null) {
+    if (item && item.has_frontend === false) {
+        alert(`"${item.name || appId}" has no web UI (backend/agent/workflow package).`);
+        return;
+    }
+    const appUrl = (item && item.frontend_url)
+        ? item.frontend_url
+        : `/apps/${encodeURIComponent(appId)}/`;
+    const appWin = window.open(appUrl, '_blank');
+    if (!appWin) window.location.assign(appUrl);
+}
+window.openCustomAppInTab = openCustomAppInTab;
+
+function openAppByNameOrId(appId, item = null) {
     if (appId === 'files') {
         if (typeof setView === 'function') setView('files');
     } else if (appId === 'photos') {
@@ -31,7 +44,7 @@ function openAppByNameOrId(appId) {
         const appWin = window.open('/apps/communication-hub/', '_blank');
         if (!appWin) window.location.assign('/apps/communication-hub/');
     } else if (typeof openCustomAppInTab === 'function') {
-        openCustomAppInTab(appId);
+        openCustomAppInTab(appId, item);
     } else if (typeof setView === 'function') {
         setView('dashboard');
     }
@@ -1829,15 +1842,15 @@ Target App: &lt;app-id&gt; (e.g., my-notes)
 Target Name: &lt;App Name&gt; (e.g., Smart Notes)
 
 Produce the complete application structure following PerfientOS specifications:
-1. perfient.yaml: Manifest with id, name, version, runtime: python:3.12, entrypoints (backend and frontend).
+1. perfient.yaml: Manifest with id, name, version, runtime: python:3.12, entrypoints (backend: backend/router.py:router and frontend: frontend/index.html), builtin: false.
 2. permissions.yaml: Storage read/write paths, model permissions, and allowed network hosts.
-3. backend/router.py: FastAPI APIRouter using: from core.sdk import get_sdk; sdk = get_sdk("&lt;app-id&gt;").
-4. frontend/index.html: Responsive HTML/JS/CSS interface that communicates with /api/&lt;app-id&gt;/.
+3. backend/router.py: FastAPI APIRouter(prefix="/api/&lt;app-id&gt;") using from core.sdk import get_sdk; sdk = get_sdk("&lt;app-id&gt;"), authenticating user routes via sdk.auth.require_user(request), scoping SQLite records per user, and using only Python stdlib or Core OS packages (fastapi, pydantic, requests, httpx, PyYAML, aiohttp, beautifulsoup4, Pillow).
+4. frontend/index.html: Self-contained, offline-capable HTML/JS/CSS interface (no external CDNs; use relative asset paths) served at /apps/&lt;app-id&gt;/ that calls root-relative /api/&lt;app-id&gt;/... endpoints with credentials: "same-origin".
 5. README.md: Human setup and usage instructions.
 
 Security Compliance (Must score 100/100 on AST Scanner):
 - Never hardcode secrets, passwords, or raw API keys.
-- Never use eval(), exec(), compile(), ctypes, or __import__().
+- Never use eval(), exec(), compile(), ctypes, pty, __import__(), os.system(), or subprocess with shell=True.
 - Never reference forbidden paths (/etc/shadow, /var/run/docker.sock, ../..).
 - Restrict all file operations to paths declared in permissions.yaml.</pre>
                         </div>
@@ -5448,7 +5461,7 @@ if (typeof loadHubWorkflows === 'function') loadHubWorkflows();
                             primaryBtn.className = 'app-btn-primary';
                             primaryBtn.innerHTML = '🚀 Open';
                             primaryBtn.addEventListener('click', () => {
-                                openAppByNameOrId(item.id);
+                                openAppByNameOrId(item.id, item);
                             });
                         } else {
                             primaryBtn.className = 'app-btn-primary btn-install';
@@ -5457,9 +5470,18 @@ if (typeof loadHubWorkflows === 'function') loadHubWorkflows();
                                 primaryBtn.disabled = true;
                                 primaryBtn.textContent = 'Enabling...';
                                 try {
-                                    await extensionRequest(`/api/extensions/apps/${encodeURIComponent(item.id)}/state`, 'PATCH', { enabled: true });
+                                    try {
+                                        await extensionRequest(`/api/extensions/app/${encodeURIComponent(item.id)}/state`, 'PATCH', { enabled: true });
+                                    } catch (e1) {
+                                        const res = await fetch(`/api/apps/${encodeURIComponent(item.id)}/enable`, { method: 'POST' });
+                                        if (!res.ok) {
+                                            const errData = await res.json().catch(() => ({}));
+                                            throw new Error(errData.detail || `Enable failed with HTTP ${res.status}`);
+                                        }
+                                    }
                                     await loadHubExtensions();
-                                    openAppByNameOrId(item.id);
+                                    if (typeof syncAppSidelinkVisibility === 'function') await syncAppSidelinkVisibility();
+                                    openAppByNameOrId(item.id, item);
                                 } catch (err) {
                                     alert(`Could not enable app: ${err.message}`);
                                 } finally {
@@ -5909,6 +5931,157 @@ list.appendChild(card);
         return map[key] || str;
     }
 
+    function _renderHubSection({ title, subtitle = '', count = 0, cards = [], emptyText = 'No items.' }) {
+        const section = document.createElement('section');
+        section.className = 'hub-section';
+
+        const header = document.createElement('div');
+        header.className = 'hub-section-header';
+
+        const titleWrap = document.createElement('div');
+        titleWrap.className = 'hub-section-title-wrap';
+
+        const h = document.createElement('h3');
+        h.className = 'hub-section-title';
+        h.textContent = title;
+
+        const badge = document.createElement('span');
+        badge.className = 'hub-section-count';
+        badge.textContent = String(count);
+
+        titleWrap.append(h, badge);
+        header.appendChild(titleWrap);
+
+        if (subtitle) {
+            const sub = document.createElement('p');
+            sub.className = 'hub-section-subtitle';
+            sub.textContent = subtitle;
+            header.appendChild(sub);
+        }
+
+        section.appendChild(header);
+
+        if (!cards.length) {
+            const empty = document.createElement('div');
+            empty.className = 'hub-section-empty';
+            empty.textContent = emptyText;
+            section.appendChild(empty);
+            return section;
+        }
+
+        const grid = document.createElement('div');
+        grid.className = 'hub-card-list';
+        for (const card of cards) {
+            grid.appendChild(card);
+        }
+        section.appendChild(grid);
+        return section;
+    }
+
+    async function refreshAgentsAndRuntime({ refreshModels = false } = {}) {
+        const tasks = [
+            loadAgents({ refreshExtensions: true }),
+            renderAppHubRuntime(),
+        ];
+        if (refreshModels && typeof renderAppHubModels === 'function') {
+            tasks.push(renderAppHubModels());
+        }
+        await Promise.allSettled(tasks);
+    }
+
+    async function installManagedRuntimeService(runtimeId, displayName, kindLabel, activePeerName, buttonEl, onDone) {
+        if (activePeerName && !confirm(
+            `Installing ${displayName} will stop the running ${kindLabel} service (${activePeerName}) so only one ${kindLabel} service runs at a time. Continue?`
+        )) {
+            return;
+        }
+        const origHtml = buttonEl ? buttonEl.innerHTML : '';
+        if (buttonEl) {
+            buttonEl.disabled = true;
+            buttonEl.textContent = '⏳ Starting...';
+        }
+        try {
+            const res = await fetch(`/api/system/runtime/${encodeURIComponent(runtimeId)}/install`, {
+                method: 'POST',
+                credentials: 'include',
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                throw new Error(data.detail || data.message || `Request failed (${res.status})`);
+            }
+            if (data.in_progress) {
+                if (buttonEl) {
+                    buttonEl.textContent = `⏳ ${data.stage || 'Installing...'}`;
+                }
+                for (let attempt = 0; attempt < 450; attempt++) {
+                    await new Promise(resolve => setTimeout(resolve, 2000));
+                    const stRes = await fetch(`/api/system/runtime/${encodeURIComponent(runtimeId)}/status`, {
+                        cache: 'no-store',
+                        credentials: 'include',
+                    });
+                    const stData = await stRes.json().catch(() => ({}));
+                    const job = stData.install_job || null;
+                    if (job && job.status === 'error') {
+                        throw new Error(job.error || stData.message || 'Installation failed');
+                    }
+                    if (stData.status === 'installing' || (job && job.status === 'installing')) {
+                        if (buttonEl) {
+                            buttonEl.textContent = `⏳ ${job?.stage || stData.status_detail || 'Installing...'}`;
+                        }
+                        continue;
+                    }
+                    break;
+                }
+            }
+            if (typeof onDone === 'function') {
+                await onDone(data);
+            }
+        } catch (err) {
+            alert(`Could not install ${displayName}: ${err.message}`);
+            if (buttonEl) {
+                buttonEl.disabled = false;
+                buttonEl.innerHTML = origHtml;
+            }
+            return;
+        }
+        if (buttonEl) {
+            buttonEl.disabled = false;
+            buttonEl.innerHTML = origHtml;
+        }
+    }
+
+    async function stopManagedRuntimeService(runtimeId, displayName, buttonEl, onDone) {
+        const origHtml = buttonEl ? buttonEl.innerHTML : '';
+        if (buttonEl) {
+            buttonEl.disabled = true;
+            buttonEl.textContent = '⏳ Stopping...';
+        }
+        try {
+            const res = await fetch(`/api/system/runtime/${encodeURIComponent(runtimeId)}/stop`, {
+                method: 'POST',
+                credentials: 'include',
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                throw new Error(data.detail || data.message || `Request failed (${res.status})`);
+            }
+            if (typeof onDone === 'function') {
+                await onDone(data);
+            }
+        } catch (err) {
+            alert(`Could not stop ${displayName}: ${err.message}`);
+            if (buttonEl) {
+                buttonEl.disabled = false;
+                buttonEl.innerHTML = origHtml;
+            }
+            return;
+        }
+        if (buttonEl) {
+            buttonEl.disabled = false;
+            buttonEl.innerHTML = origHtml;
+        }
+    }
+
         function renderAppHubAgents(agents) {
 
 
@@ -5962,100 +6135,155 @@ list.appendChild(card);
 
 
             const skills = [];
+            const installedCards = [];
+            const availableCards = [];
+            const appCards = [];
+            const activeServiceAgent = agents.find(a => a.service_running && a.service_id);
 
-
+            function _agentCategoryFor(agent) {
+                if (agent.agent_category === 'app' || agent.source_app) return 'app';
+                if (agent.agent_category === 'installed' || agent.agent_category === 'available') {
+                    return agent.agent_category;
+                }
+                if (agent.requires_service) {
+                    return agent.service_running ? 'installed' : 'available';
+                }
+                return agent.enabled === false ? 'available' : 'installed';
+            }
 
             for (const agent of agents) {
 
-
+                const bucket = _agentCategoryFor(agent);
 
                 const card = document.createElement('article');
 
-
-
                 card.className = 'hub-card';
-
-
 
                 const title = document.createElement('h2');
 
-
-
                 const appBadge = agent.source_app ? ` [App: ${agent.source_app_name || agent.source_app}]` : '';
-
-
 
                 title.textContent = `${resolveAgentIcon(agent.icon)} ${agent.name || agent.id}${appBadge}`;
 
-
-
                 const description = document.createElement('p');
-
-
 
                 description.textContent = agent.description || 'No description provided.';
 
-
-
                 const meta = document.createElement('div');
-
-
 
                 meta.className = 'hub-card-meta';
 
-
-
                 const readyPlugins = (agent.plugins || []).filter(plugin => plugin.ready);
 
+                let statusLabel;
+                if (agent.service_status === 'installing') {
+                    statusLabel = `⏳ ${agent.docker_status || 'Installing service...'}`;
+                } else if (agent.requires_service) {
+                    if (agent.service_running) {
+                        const runtimeDesc = agent.docker_status || (agent.runtime === 'docker' ? 'running' : 'native runtime');
+                        statusLabel = `🟢 Service running (${runtimeDesc})`;
+                    } else if (agent.runtime === 'docker') {
+                        statusLabel = agent.service_status === 'offline'
+                            ? '⚪ Service stopped (Install to start)'
+                            : '⚪ Requires Docker install';
+                    } else {
+                        statusLabel = `⚪ ${agent.docker_status || 'Native runtime not running'}`;
+                    }
+                } else if (agent.source_app) {
+                    statusLabel = '🟢 Installed';
+                } else {
+                    statusLabel = agent.enabled === false
+                        ? '⚪ Disabled'
+                        : `🟢 Active (${agent.docker_status || 'ready'})`;
+                }
 
-
-                meta.textContent = `${(agent.skills || []).length} ${(agent.skills || []).length === 1 ? 'skill' : 'skills'} · ${agent.enabled === false ? 'Not installed' : 'Installed'} · ${readyPlugins.length} plugin${readyPlugins.length === 1 ? '' : 's'} ready`;
-
-
+                meta.textContent = `${(agent.skills || []).length} ${(agent.skills || []).length === 1 ? 'skill' : 'skills'} · ${statusLabel} · ${readyPlugins.length} plugin${readyPlugins.length === 1 ? '' : 's'} ready`;
 
                 meta.title = readyPlugins.length
 
-
-
                     ? readyPlugins.map(plugin => `${plugin.name}: ${plugin.capabilities.join(', ')}`).join('\n')
-
-
 
                     : ((agent.plugins || []).map(plugin => `${plugin.name}: ${plugin.reason}`).join('\n')
 
-
-
                         || 'No plugin is assigned and ready for this agent.');
-
-
 
                 card.append(title, description, meta);
 
-
-
-                // Standardized Uniform Action Bar: [ 💬 Chat ] [ More ▾ ]
+                // Standardized Action Bar:
+                // - Installed Agents & App Agents (running): [ 💬 Chat ] [ More ▾ ]
+                // - Available Agents (needs install/start): [ 📦 Install ] [ More ▾ ]
                 const actionsBar = document.createElement('div');
                 actionsBar.className = 'app-card-actions-standard';
 
                 const primaryBtn = document.createElement('button');
                 primaryBtn.type = 'button';
-                primaryBtn.className = 'app-btn-primary';
-                primaryBtn.innerHTML = '💬 Chat';
-                primaryBtn.addEventListener('click', () => {
-                    if (typeof window.startChatWithAgent === 'function') {
-                        window.startChatWithAgent(agent);
-                    } else if (typeof setView === 'function') {
-                        setView('chat');
-                    }
-                });
+
+                if (bucket === 'available') {
+                    const _tr = (k, fb) => (typeof window.t === 'function' ? window.t(k, fb) : fb);
+                    primaryBtn.className = 'app-btn-primary btn-install';
+                    const enableOnly = !agent.requires_service;
+                    primaryBtn.innerHTML = agent.service_status === 'installing'
+                        ? '⏳ Installing...'
+                        : (enableOnly ? _tr('hub_btn_enable', '▶ Enable') : _tr('hub_btn_install', '📦 Install'));
+                    primaryBtn.addEventListener('click', async () => {
+                        if (agent.requires_service && agent.service_id) {
+                            const peerName = (
+                                activeServiceAgent &&
+                                activeServiceAgent.id !== agent.id &&
+                                activeServiceAgent.service_id !== agent.service_id
+                            )
+                                ? (activeServiceAgent.name || activeServiceAgent.id)
+                                : '';
+                            if (agent.enabled === false && agent.runtime !== 'docker') {
+                                try {
+                                    await extensionRequest(`/api/extensions/agent/${encodeURIComponent(agent.id)}/state`, 'PATCH', { enabled: true });
+                                } catch (err) {
+                                    alert(`Could not enable agent: ${err.message}`);
+                                    return;
+                                }
+                            }
+                            await installManagedRuntimeService(
+                                agent.service_id,
+                                agent.name || agent.id,
+                                'agent',
+                                peerName,
+                                primaryBtn,
+                                () => refreshAgentsAndRuntime()
+                            );
+                        } else {
+                            primaryBtn.disabled = true;
+                            primaryBtn.textContent = '⏳ Enabling...';
+                            try {
+                                await extensionRequest(`/api/extensions/agent/${encodeURIComponent(agent.id)}/state`, 'PATCH', { enabled: true });
+                                await refreshAgentsAndRuntime();
+                            } catch (err) {
+                                alert(`Could not enable agent: ${err.message}`);
+                                primaryBtn.disabled = false;
+                                primaryBtn.innerHTML = '▶ Enable';
+                            }
+                        }
+                    });
+                } else {
+                    const _tr = (k, fb) => (typeof window.t === 'function' ? window.t(k, fb) : fb);
+                    primaryBtn.className = 'app-btn-primary';
+                    primaryBtn.innerHTML = _tr('hub_btn_chat', '💬 Chat');
+                    primaryBtn.addEventListener('click', () => {
+                        if (typeof window.startChatWithAgent === 'function') {
+                            window.startChatWithAgent(agent);
+                        } else if (typeof setView === 'function') {
+                            setView('chat');
+                        }
+                    });
+                }
 
                 const moreWrap = document.createElement('div');
                 moreWrap.className = 'app-more-dropdown-wrap';
 
+                const _tr = (k, fb) => (typeof window.t === 'function' ? window.t(k, fb) : fb);
                 const moreBtn = document.createElement('button');
                 moreBtn.type = 'button';
                 moreBtn.className = 'app-btn-more';
-                moreBtn.innerHTML = 'More ▾';
+                moreBtn.innerHTML = _tr('hub_btn_more', 'More ▾');
 
                 const moreMenu = document.createElement('div');
                 moreMenu.className = 'app-more-menu';
@@ -6078,6 +6306,23 @@ list.appendChild(card);
                 });
                 moreMenu.appendChild(itemInterconnect);
 
+                if (agent.requires_service && agent.service_id && bucket === 'installed') {
+                    const itemStop = document.createElement('button');
+                    itemStop.type = 'button';
+                    itemStop.className = 'app-more-item';
+                    itemStop.innerHTML = '⏹ Stop Service';
+                    itemStop.addEventListener('click', async () => {
+                        moreMenu.classList.remove('open');
+                        await stopManagedRuntimeService(
+                            agent.service_id,
+                            agent.name || agent.id,
+                            itemStop,
+                            () => refreshAgentsAndRuntime()
+                        );
+                    });
+                    moreMenu.appendChild(itemStop);
+                }
+
                 if (agent.id !== 'general') {
                     // Edit
                     const itemEdit = document.createElement('button');
@@ -6090,26 +6335,25 @@ list.appendChild(card);
                     });
                     moreMenu.appendChild(itemEdit);
 
-                    // Install / Uninstall
-                    const itemToggle = document.createElement('button');
-                    itemToggle.type = 'button';
-                    itemToggle.className = 'app-more-item';
-                    const isAgentInstalled = agent.enabled !== false;
-                    itemToggle.innerHTML = isAgentInstalled ? '⏸ Uninstall' : '▶ Install';
-                    itemToggle.addEventListener('click', async () => {
-                        moreMenu.classList.remove('open');
-                        try {
-                            itemToggle.disabled = true;
-                            await extensionRequest(`/api/extensions/agent/${encodeURIComponent(agent.id)}/state`, 'PATCH', { enabled: !isAgentInstalled });
-                            await loadAgents();
-                            await loadHubExtensions();
-                        } catch (err) {
-                            alert(`Could not toggle agent state: ${err.message}`);
-                        } finally {
-                            itemToggle.disabled = false;
-                        }
-                    });
-                    moreMenu.appendChild(itemToggle);
+                    if (!agent.requires_service && bucket !== 'available') {
+                        const itemDisable = document.createElement('button');
+                        itemDisable.type = 'button';
+                        itemDisable.className = 'app-more-item';
+                        itemDisable.innerHTML = '⏸ Disable';
+                        itemDisable.addEventListener('click', async () => {
+                            moreMenu.classList.remove('open');
+                            try {
+                                itemDisable.disabled = true;
+                                await extensionRequest(`/api/extensions/agent/${encodeURIComponent(agent.id)}/state`, 'PATCH', { enabled: false });
+                                await refreshAgentsAndRuntime();
+                            } catch (err) {
+                                alert(`Could not disable agent: ${err.message}`);
+                            } finally {
+                                itemDisable.disabled = false;
+                            }
+                        });
+                        moreMenu.appendChild(itemDisable);
+                    }
 
                     // Delete
                     const itemDel = document.createElement('button');
@@ -6122,8 +6366,7 @@ list.appendChild(card);
                         try {
                             itemDel.disabled = true;
                             await extensionRequest(`/api/extensions/agent/${encodeURIComponent(agent.id)}`, 'DELETE');
-                            await loadAgents();
-                            await loadHubExtensions();
+                            await refreshAgentsAndRuntime();
                         } catch (err) {
                             alert(`Could not delete agent: ${err.message}`);
                         } finally {
@@ -6136,19 +6379,43 @@ list.appendChild(card);
                 moreWrap.append(moreBtn, moreMenu);
                 actionsBar.append(primaryBtn, moreWrap);
                 card.appendChild(actionsBar);
-                agentsList.appendChild(card);
 
-
-
-
-
-
+                if (bucket === 'app') {
+                    appCards.push(card);
+                } else if (bucket === 'available') {
+                    availableCards.push(card);
+                } else {
+                    installedCards.push(card);
+                }
 
                 for (const skill of agent.skills || []) skills.push({ ...skill, agent_id: agent.id, agentName: agent.name || agent.id });
 
-
-
             }
+
+            const _tr = (k, fb) => (typeof window.t === 'function' ? window.t(k, fb) : fb);
+            agentsList.append(
+                _renderHubSection({
+                    title: _tr('hub_installed_agents', 'Installed Agents'),
+                    subtitle: _tr('hub_installed_agents_sub', 'Active agent runtime, user-created agents, and built-in profiles ready to chat (only one runtime service runs at a time).'),
+                    count: installedCards.length,
+                    cards: installedCards,
+                    emptyText: _tr('hub_installed_agents_empty', 'No installed agents are currently active.'),
+                }),
+                _renderHubSection({
+                    title: _tr('hub_available_agents', 'Available Agents'),
+                    subtitle: _tr('hub_available_agents_sub', 'Install a Docker or native agent runtime service (or enable a disabled profile) to chat.'),
+                    count: availableCards.length,
+                    cards: availableCards,
+                    emptyText: _tr('hub_available_agents_empty', 'No additional catalog agents require installation.'),
+                }),
+                _renderHubSection({
+                    title: _tr('hub_app_agents', 'App Agents'),
+                    subtitle: _tr('hub_app_agents_sub', 'Agents bundled with installed App Hub applications.'),
+                    count: appCards.length,
+                    cards: appCards,
+                    emptyText: _tr('hub_app_agents_empty', 'No App Agents are installed yet.'),
+                }),
+            );
 
 
 
@@ -6232,10 +6499,11 @@ list.appendChild(card);
                 const moreWrap = document.createElement('div');
                 moreWrap.className = 'app-more-dropdown-wrap';
 
+                const _tr = (k, fb) => (typeof window.t === 'function' ? window.t(k, fb) : fb);
                 const moreBtn = document.createElement('button');
                 moreBtn.type = 'button';
                 moreBtn.className = 'app-btn-more';
-                moreBtn.innerHTML = 'More ▾';
+                moreBtn.innerHTML = _tr('hub_btn_more', 'More ▾');
 
                 const moreMenu = document.createElement('div');
                 moreMenu.className = 'app-more-menu';
@@ -7052,15 +7320,23 @@ list.appendChild(card);
 
 
 
-                const response = await fetch('/api/agents');
+                const response = await fetch('/api/agents', { cache: 'no-store' });
 
 
 
-                const data = await response.json();
+                let data = {};
+                try {
+                    data = await response.json();
+                } catch (_) {
+                    data = {};
+                }
 
 
 
-                if (!response.ok) throw new Error('Could not load agents');
+                if (!response.ok) {
+                    const detail = data && data.detail ? `: ${data.detail}` : ` (HTTP ${response.status})`;
+                    throw new Error(`Could not load agents${detail}`);
+                }
 
 
 
@@ -7081,6 +7357,7 @@ list.appendChild(card);
 
 
                         if (agent.enabled === false) continue;
+                        if (agent.requires_service && !agent.service_running) continue;
 
 
 
@@ -7106,7 +7383,14 @@ list.appendChild(card);
 
                     }
 
-
+                    if (!select.options.length) {
+                        const emptyOpt = document.createElement('option');
+                        emptyOpt.value = '';
+                        emptyOpt.disabled = true;
+                        emptyOpt.selected = true;
+                        emptyOpt.textContent = 'No agent running — install one in App Hub';
+                        select.appendChild(emptyOpt);
+                    }
 
                 }
 
@@ -7116,7 +7400,11 @@ list.appendChild(card);
 
 
 
-                updateAgentPluginAccess();
+                try {
+                    updateAgentPluginAccess();
+                } catch (pluginErr) {
+                    console.warn('Could not update agent plugin access:', pluginErr);
+                }
 
 
 
@@ -7126,13 +7414,26 @@ list.appendChild(card);
 
                 console.warn('Could not load agents:', error);
 
+                const renderLoadError = (targetId, label) => {
+                    const container = document.getElementById(targetId);
+                    if (!container) return;
+                    const box = document.createElement('div');
+                    box.className = 'hub-empty';
+                    const detail = error && error.message ? ` (${error.message})` : '';
+                    const msg = document.createElement('span');
+                    msg.textContent = `Could not load ${label}. Check the box connection and try refreshing.${detail} `;
+                    const retryBtn = document.createElement('button');
+                    retryBtn.type = 'button';
+                    retryBtn.className = 'app-btn-more';
+                    retryBtn.style.marginLeft = '8px';
+                    retryBtn.textContent = '🔄 Retry';
+                    retryBtn.addEventListener('click', () => loadAgents({ refreshExtensions: false }));
+                    box.append(msg, retryBtn);
+                    container.replaceChildren(box);
+                };
 
-
-                document.getElementById('hub-agents-list').innerHTML = '<div class="hub-empty">Could not load agents. Check the box connection and try refreshing.</div>';
-
-
-
-                document.getElementById('hub-skills-list').innerHTML = '<div class="hub-empty">Could not load skills. Check the box connection and try refreshing.</div>';
+                renderLoadError('hub-agents-list', 'agents');
+                renderLoadError('hub-skills-list', 'skills');
 
 
 
@@ -8082,6 +8383,9 @@ function _runtimeStatusVisual(status) {
     if (normalized === 'online') {
         return { icon: '🟢', buttonHtml: '✅ Online', bg: '#2563eb' };
     }
+    if (normalized === 'installing') {
+        return { icon: '⏳', buttonHtml: '⏳ Installing...', bg: '#d97706' };
+    }
     if (normalized === 'starting') {
         return { icon: '🟡', buttonHtml: '⏳ Starting', bg: '#d97706' };
     }
@@ -8106,6 +8410,19 @@ function _formatRuntimeMetaText(rt, statusOverride, dockerStatusOverride, detail
     return `Category: ${rt.category} · Container: ${rt.container} · Version: ${rt.version} · Hardware: ${rt.hardware_acceleration}${dockerPart} · Status: ${statusLabel}${detailPart}${pingPart}`;
 }
 
+const _INFERENCE_RUNTIME_IDS = new Set([
+    'llama-cpp-server',
+    'lemonade-server',
+    'ollama-server',
+    'vllm-server',
+]);
+
+const _AGENT_RUNTIME_IDS = new Set([
+    'gaia-runtime',
+    'hermes-runtime',
+    'openhands-runtime',
+]);
+
 function renderRuntimeList(runtimes) {
     const list = document.getElementById('hub-runtime-list');
     if (!list) return;
@@ -8116,7 +8433,23 @@ function renderRuntimeList(runtimes) {
         return;
     }
 
+    const _isRtRunning = r => Boolean(
+        r.service_running || ['online', 'starting', 'degraded'].includes(String(r.status || '').toLowerCase())
+    );
+    const activeInference = runtimes.find(r => (r.service_kind === 'inference' || _INFERENCE_RUNTIME_IDS.has(r.id)) && _isRtRunning(r));
+    const activeAgent = runtimes.find(r => (r.service_kind === 'agent' || _AGENT_RUNTIME_IDS.has(r.id)) && _isRtRunning(r));
+
+    const installedInferenceCards = [];
+    const availableInferenceCards = [];
+    const otherCards = [];
+
     runtimes.forEach(rt => {
+        const isInference = rt.service_kind === 'inference' || _INFERENCE_RUNTIME_IDS.has(rt.id);
+        const isAgent = rt.service_kind === 'agent' || _AGENT_RUNTIME_IDS.has(rt.id);
+        const isInstallable = Boolean(rt.installable || isInference || isAgent);
+        const isRunning = _isRtRunning(rt);
+        const group = rt.runtime_group || (isInference ? (isRunning ? 'installed_inference' : 'available_inference') : 'others');
+
         const card = document.createElement('article');
         card.className = 'hub-card';
 
@@ -8136,61 +8469,129 @@ function renderRuntimeList(runtimes) {
         const actionsBar = document.createElement('div');
         actionsBar.className = 'app-card-actions-standard';
 
-        const checkStatusBtn = document.createElement('button');
-        checkStatusBtn.type = 'button';
-        checkStatusBtn.className = 'app-btn-primary';
-        checkStatusBtn.innerHTML = '🔄 Check Status';
-        checkStatusBtn.addEventListener('click', async () => {
-            checkStatusBtn.disabled = true;
-            checkStatusBtn.innerHTML = '⏳ Checking...';
-            try {
-                const res = await fetch(`/api/system/runtime/${encodeURIComponent(rt.id)}/status`);
-                const data = await res.json();
-                const visual = _runtimeStatusVisual(data.status || 'offline');
-                title.textContent = `${visual.icon} ${rt.name}`;
-                meta.textContent = _formatRuntimeMetaText(
-                    rt,
-                    data.status || 'offline',
-                    data.docker_status !== undefined ? data.docker_status : rt.docker_status,
-                    data.status_detail || '',
-                    data.ping_ms || 0
-                );
-                checkStatusBtn.innerHTML = visual.buttonHtml;
-                checkStatusBtn.style.background = visual.bg;
-                setTimeout(() => {
-                    checkStatusBtn.innerHTML = '🔄 Check Status';
-                    checkStatusBtn.style.background = '';
-                    checkStatusBtn.disabled = false;
-                }, 2000);
-            } catch (e) {
-                checkStatusBtn.innerHTML = '⚠️ Error';
-                checkStatusBtn.style.background = '#dc2626';
-                setTimeout(() => {
-                    checkStatusBtn.innerHTML = '🔄 Check Status';
-                    checkStatusBtn.style.background = '';
-                    checkStatusBtn.disabled = false;
-                }, 2000);
-            }
-        });
+        const makeCheckBtn = (secondary = false) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = secondary ? 'app-btn-more' : 'app-btn-primary';
+            btn.innerHTML = '🔄 Check Status';
+            btn.addEventListener('click', async () => {
+                btn.disabled = true;
+                btn.innerHTML = '⏳ Checking...';
+                try {
+                    const res = await fetch(`/api/system/runtime/${encodeURIComponent(rt.id)}/status`);
+                    const data = await res.json();
+                    const visual = _runtimeStatusVisual(data.status || 'offline');
+                    title.textContent = `${visual.icon} ${rt.name}`;
+                    meta.textContent = _formatRuntimeMetaText(
+                        rt,
+                        data.status || 'offline',
+                        data.docker_status !== undefined ? data.docker_status : rt.docker_status,
+                        data.status_detail || '',
+                        data.ping_ms || 0
+                    );
+                    btn.innerHTML = visual.buttonHtml;
+                    if (!secondary) btn.style.background = visual.bg;
+                    setTimeout(() => {
+                        btn.innerHTML = '🔄 Check Status';
+                        btn.style.background = '';
+                        btn.disabled = false;
+                    }, 2000);
+                } catch (e) {
+                    btn.innerHTML = '⚠️ Error';
+                    if (!secondary) btn.style.background = '#dc2626';
+                    setTimeout(() => {
+                        btn.innerHTML = '🔄 Check Status';
+                        btn.style.background = '';
+                        btn.disabled = false;
+                    }, 2000);
+                }
+            });
+            return btn;
+        };
 
         const logsBtn = document.createElement('button');
         logsBtn.type = 'button';
         logsBtn.className = 'app-btn-more';
-        logsBtn.style.padding = '8px 16px';
+        logsBtn.style.padding = '8px 14px';
         logsBtn.innerHTML = '📋 Logs';
         logsBtn.addEventListener('click', () => {
             openRuntimeLogs(rt);
         });
 
-        actionsBar.append(checkStatusBtn, logsBtn);
+        if (isInstallable && !isRunning) {
+            const installBtn = document.createElement('button');
+            installBtn.type = 'button';
+            installBtn.className = 'app-btn-primary btn-install';
+            installBtn.innerHTML = rt.status === 'installing' ? '⏳ Installing...' : '📦 Install';
+            installBtn.addEventListener('click', async () => {
+                const activePeer = isInference ? activeInference : activeAgent;
+                const peerName = activePeer && activePeer.id !== rt.id ? activePeer.name : '';
+                await installManagedRuntimeService(
+                    rt.id,
+                    rt.name,
+                    isInference ? 'inference' : 'agent',
+                    peerName,
+                    installBtn,
+                    () => refreshAgentsAndRuntime({ refreshModels: isInference })
+                );
+            });
+            actionsBar.append(installBtn, makeCheckBtn(true));
+            if (rt.docker_status && !['not installed', 'unavailable'].includes(String(rt.docker_status).toLowerCase())) {
+                actionsBar.append(logsBtn);
+            }
+        } else if (isInstallable && isRunning) {
+            const stopBtn = document.createElement('button');
+            stopBtn.type = 'button';
+            stopBtn.className = 'app-btn-more';
+            stopBtn.innerHTML = '⏹ Stop';
+            stopBtn.addEventListener('click', async () => {
+                await stopManagedRuntimeService(
+                    rt.id,
+                    rt.name,
+                    stopBtn,
+                    () => refreshAgentsAndRuntime({ refreshModels: isInference })
+                );
+            });
+            actionsBar.append(makeCheckBtn(false), logsBtn, stopBtn);
+        } else {
+            actionsBar.append(makeCheckBtn(false), logsBtn);
+        }
+
         card.appendChild(actionsBar);
-        list.appendChild(card);
 
-
-
+        if (group === 'installed_inference') {
+            installedInferenceCards.push(card);
+        } else if (group === 'available_inference') {
+            availableInferenceCards.push(card);
+        } else {
+            otherCards.push(card);
+        }
     });
 
-
+    const _tr = (k, fb) => (typeof window.t === 'function' ? window.t(k, fb) : fb);
+    list.append(
+        _renderHubSection({
+            title: _tr('hub_installed_inference', 'Installed Inference'),
+            subtitle: _tr('hub_installed_inference_sub', 'Currently active local inference engine (only one inference service can run at a time).'),
+            count: installedInferenceCards.length,
+            cards: installedInferenceCards,
+            emptyText: _tr('hub_installed_inference_empty', 'No inference service is currently running. Install one from Available Inference below.'),
+        }),
+        _renderHubSection({
+            title: _tr('hub_available_inference', 'Available Inference'),
+            subtitle: _tr('hub_available_inference_sub', 'Click Install to start a local inference service (automatically stops any active peer inference service).'),
+            count: availableInferenceCards.length,
+            cards: availableInferenceCards,
+            emptyText: _tr('hub_available_inference_empty', 'All catalog inference engines are currently running.'),
+        }),
+        _renderHubSection({
+            title: _tr('hub_other_runtime', 'Others'),
+            subtitle: _tr('hub_other_runtime_sub', 'Core platform services, gateways, sandbox, tunnel, and optional agent Docker runtimes.'),
+            count: otherCards.length,
+            cards: otherCards,
+            emptyText: _tr('hub_other_runtime_empty', 'No other runtime services found.'),
+        }),
+    );
 
 }
 
@@ -8548,13 +8949,47 @@ async function openRuntimeLogs(rt) {
         }
     }
 
+    async function copyTextToClipboard(text, hostEl = null) {
+        const value = String(text ?? '');
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function' && window.isSecureContext) {
+            try {
+                await navigator.clipboard.writeText(value);
+                return true;
+            } catch (_) {
+                // Fall through to legacy textarea copy inside the active dialog/document
+            }
+        }
+        try {
+            const container = hostEl || document.querySelector('dialog[open]') || document.body;
+            if (!container) return false;
+            const ta = document.createElement('textarea');
+            ta.value = value;
+            ta.setAttribute('readonly', '');
+            ta.style.position = 'fixed';
+            ta.style.top = '-9999px';
+            ta.style.left = '-9999px';
+            ta.style.opacity = '0';
+            container.appendChild(ta);
+            ta.focus();
+            ta.select();
+            if (typeof ta.setSelectionRange === 'function') {
+                ta.setSelectionRange(0, value.length);
+            }
+            const ok = document.execCommand('copy');
+            ta.remove();
+            return Boolean(ok);
+        } catch (_) {
+            return false;
+        }
+    }
+
     refreshBtn.onclick = () => fetchLogs();
     copyBtn.onclick = async () => {
-        try {
-            await navigator.clipboard.writeText(outputEl.textContent);
+        const copied = await copyTextToClipboard(outputEl.textContent, dialog);
+        if (copied) {
             copyBtn.textContent = '✓ Copied!';
             setTimeout(() => { copyBtn.textContent = '📋 Copy'; }, 1500);
-        } catch (e) {
+        } else {
             alert('Could not copy to clipboard');
         }
     };

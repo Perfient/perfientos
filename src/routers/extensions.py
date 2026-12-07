@@ -432,7 +432,13 @@ def list_extensions():
 
             if not any(a.get("id") == pkg.manifest.id for a in all_apps):
 
-
+                pkg_root = Path(pkg.path)
+                frontend_entry = pkg.manifest.entrypoints.frontend
+                has_frontend = (
+                    (pkg_root / frontend_entry).is_file()
+                    if frontend_entry
+                    else (pkg_root / "frontend" / "index.html").is_file()
+                )
 
                 all_apps.append({
 
@@ -531,6 +537,18 @@ def list_extensions():
 
 
 
+                    "entrypoints": pkg.manifest.entrypoints.model_dump(),
+
+
+
+                    "has_frontend": has_frontend,
+
+
+
+                    "frontend_url": f"/apps/{pkg.manifest.id}/" if has_frontend else None,
+
+
+
                 })
 
 
@@ -607,15 +625,20 @@ def list_extensions():
 
         logging.getLogger(__name__).warning("Error merging package apps: %s", exc)
 
+    from core.runtime_manager import enrich_agent_runtime_fields
+    from routers.system import _snapshot_docker_containers
+
+    snap = _snapshot_docker_containers()
+    enriched_agents = [
+        {**agent_item, **enrich_agent_runtime_fields(agent_item, snap)}
+        for agent_item in server.AGENTS.values()
+    ]
+
     return {"plugins": [item for item in plugins if item.get("id")],
-
-
 
             "apps": all_apps,
 
-
-
-            "agents": list(server.AGENTS.values())}
+            "agents": enriched_agents}
 
 
 
@@ -774,6 +797,18 @@ def create_extension(request: Request, payload: ExtensionCreateRequest):
         or value.get("id")
     )
     return {"ok": True, "kind": kind, "id": created_id}
+
+
+@router.get("/api/extensions/apps/resolve-host")
+def resolve_custom_app_host_endpoint(host: str, request: Request):
+    """Nginx auth_request endpoint for resolving installed custom app subdomains."""
+    return server.resolve_custom_app_host(host, request)
+
+
+@router.get("/api/extensions/apps/consume-launch")
+def consume_app_launch_endpoint(host: str, ticket: str):
+    """Exchange a one-time app launch ticket for an app-scoped session cookie."""
+    return server.consume_app_launch(host, ticket)
 
 
 @router.put("/api/extensions/{kind}/{item_id}")

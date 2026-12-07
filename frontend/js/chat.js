@@ -3470,6 +3470,147 @@
 
 
 
+        function _escapeChatHtml(str) {
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function _formatInlineMarkdown(escapedLine) {
+            const inlineCodes = [];
+            let out = escapedLine.replace(/`([^`\n]+)`/g, (_m, code) => {
+                const idx = inlineCodes.length;
+                inlineCodes.push(`<code>${code}</code>`);
+                return `\u0001IC${idx}\u0001`;
+            });
+            out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_m, label, url) => {
+                return `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+            });
+            out = out.replace(/\*\*([^\*\n]+?)\*\*/g, '<strong>$1</strong>');
+            out = out.replace(/__([^_\n]+?)__/g, '<strong>$1</strong>');
+            out = out.replace(/(^|[\s(>])\*([^\*\s][^\*\n]*?[^\*\s]|[^\*\s])\*(?=[\s.,;:!?)]|$)/g, '$1<em>$2</em>');
+            out = out.replace(/\u0001IC(\d+)\u0001/g, (_m, idx) => inlineCodes[Number(idx)] || '');
+            return out;
+        }
+
+        function renderChatMarkdown(rawText) {
+            const normalized = String(rawText || '').replace(/\r\n/g, '\n');
+            if (!normalized.trim()) return '';
+
+            const codeBlocks = [];
+            const escapedWithPlaceholders = _escapeChatHtml(normalized).replace(
+                /```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/g,
+                (_m, lang, code) => {
+                    const idx = codeBlocks.length;
+                    const langAttr = lang ? ` class="language-${lang}"` : '';
+                    codeBlocks.push(`<pre class="chat-md-pre"><code${langAttr}>${code.replace(/\n$/, '')}</code></pre>`);
+                    return `\n\u0000CB${idx}\u0000\n`;
+                }
+            );
+
+            const lines = escapedWithPlaceholders.split('\n');
+            const htmlParts = [];
+            let paragraphLines = [];
+            let listType = null;
+            let listItems = [];
+
+            const flushParagraph = () => {
+                if (!paragraphLines.length) return;
+                const joined = paragraphLines.map(_formatInlineMarkdown).join('<br>');
+                htmlParts.push(`<p>${joined}</p>`);
+                paragraphLines = [];
+            };
+
+            const flushList = () => {
+                if (!listType || !listItems.length) {
+                    listType = null;
+                    listItems = [];
+                    return;
+                }
+                const itemsHtml = listItems.map(item => `<li>${_formatInlineMarkdown(item)}</li>`).join('');
+                htmlParts.push(`<${listType}>${itemsHtml}</${listType}>`);
+                listType = null;
+                listItems = [];
+            };
+
+            for (const line of lines) {
+                const trimmed = line.trim();
+                const cbMatch = trimmed.match(/^\u0000CB(\d+)\u0000$/);
+                if (cbMatch) {
+                    flushParagraph();
+                    flushList();
+                    htmlParts.push(codeBlocks[Number(cbMatch[1])] || '');
+                    continue;
+                }
+                if (!trimmed) {
+                    flushParagraph();
+                    flushList();
+                    continue;
+                }
+                if (/^(?:---|\*\*\*|___)$/.test(trimmed)) {
+                    flushParagraph();
+                    flushList();
+                    htmlParts.push('<hr>');
+                    continue;
+                }
+                const headingMatch = line.match(/^\s{0,3}(#{1,6})\s+(.*)$/);
+                if (headingMatch) {
+                    flushParagraph();
+                    flushList();
+                    const level = Math.min(6, headingMatch[1].length);
+                    htmlParts.push(`<h${level}>${_formatInlineMarkdown(headingMatch[2].trim())}</h${level}>`);
+                    continue;
+                }
+                const ulMatch = line.match(/^\s*[-*+]\s+(.*)$/);
+                if (ulMatch) {
+                    flushParagraph();
+                    if (listType && listType !== 'ul') flushList();
+                    listType = 'ul';
+                    listItems.push(ulMatch[1]);
+                    continue;
+                }
+                const olMatch = line.match(/^\s*\d+\.\s+(.*)$/);
+                if (olMatch) {
+                    flushParagraph();
+                    if (listType && listType !== 'ol') flushList();
+                    listType = 'ol';
+                    listItems.push(olMatch[1]);
+                    continue;
+                }
+                const quoteMatch = line.match(/^\s*&gt;\s?(.*)$/);
+                if (quoteMatch) {
+                    flushParagraph();
+                    flushList();
+                    htmlParts.push(`<blockquote>${_formatInlineMarkdown(quoteMatch[1])}</blockquote>`);
+                    continue;
+                }
+                if (listType && /^\s{2,}\S/.test(line) && listItems.length) {
+                    listItems[listItems.length - 1] += ' ' + trimmed;
+                    continue;
+                }
+                flushList();
+                paragraphLines.push(line);
+            }
+            flushParagraph();
+            flushList();
+            return htmlParts.join('\n');
+        }
+
+        function setAssistantBubbleContent(container, text) {
+            if (!container) return;
+            let mdHost = container.querySelector(':scope > .chat-markdown');
+            if (!mdHost) {
+                mdHost = document.createElement('div');
+                mdHost.className = 'chat-markdown';
+                container.textContent = '';
+                container.appendChild(mdHost);
+            }
+            mdHost.innerHTML = renderChatMarkdown(text);
+        }
+
         function appendBubble(role, text, sources = [], resourceTrace = null, timestamp = null) {
 
 
@@ -3490,7 +3631,11 @@
 
 
 
-            bubble.textContent = text;
+            if (role === 'assistant') {
+                setAssistantBubbleContent(bubble, text);
+            } else {
+                bubble.textContent = text;
+            }
 
 
 
@@ -3814,7 +3959,7 @@
 
 
 
-                text.textContent = prose;
+                setAssistantBubbleContent(text, prose);
 
 
 
@@ -3906,7 +4051,7 @@
 
 
 
-                bubble.textContent = content;
+                setAssistantBubbleContent(bubble, content);
 
 
 
@@ -5030,9 +5175,11 @@
 
 
 
-                    attachments: await Promise.all(filesToSend.map(attachment => serializeAttachment(attachment, mode)))
+                    attachments: await Promise.all(filesToSend.map(attachment => serializeAttachment(attachment, mode))),
 
+                    client_timezone: (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch (_) { return null; } })(),
 
+                    client_utc_offset_minutes: -new Date().getTimezoneOffset()
 
                 };
 
@@ -5182,7 +5329,7 @@
 
 
 
-                                streamBubble.textContent = streamedText;
+                                setAssistantBubbleContent(streamBubble, streamedText);
 
 
 
@@ -5231,6 +5378,7 @@
 
 
                             const data = event.data || {};
+                        if (data.credits_used !== undefined && window.refreshCreditBalance) { window.refreshCreditBalance(); }
 
 
 
@@ -5823,8 +5971,8 @@
 
 
                 for (const a of agents) {
-
-
+                    if (a.enabled === false) continue;
+                    if (a.requires_service && !a.service_running) continue;
 
                     const row = document.createElement('button');
 

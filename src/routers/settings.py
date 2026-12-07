@@ -9,9 +9,21 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel
 
 import server
-from core.config import BUILTIN_CORE_APPS, DEFAULT_BOX_SETTINGS, OPENROUTER_DEFAULT_MODEL
+from ai.model_registry import SUPPORTED_ROUTER_PROVIDERS, model_registry
+from core.config import BUILTIN_CORE_APPS, PERFIENT_ROUTER_DEFAULT_MODEL
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
+
+_NEVER_REVEAL_ENV_PREFIXES = (
+    "POLAR_",
+    "MISTRAL_EU_API_KEY",
+    "SCALEWAY_EU_API_KEY",
+    "AZURE_OPENAI_EU_API_KEY",
+    "VERTEX_EU_API_KEY",
+    "PERFIENT_ROUTER_VLLM_API_KEY",
+    "PERFIENT_BYOK_ENCRYPTION_KEY",
+    "PERFIENT_CLOUD_ROUTER_API_KEY",
+)
 
 
 class BoxSettingsUpdate(BaseModel):
@@ -22,8 +34,7 @@ class BoxSettingsUpdate(BaseModel):
     internet_access_agents: list[str] | None = None
     internet_access_plugins: list[str] | None = None
     internet_access_apps: list[str] | None = None
-    openrouter_api_key: str | None = None
-    openrouter_model: str | None = None
+    perfient_router_model: str | None = None
     app_states: dict[str, bool] | None = None
     terminal_access_level: str | None = None
     terminal_auto_run: bool | None = None
@@ -31,16 +42,26 @@ class BoxSettingsUpdate(BaseModel):
     terminal_allow_chaining: bool | None = None
 
 
+def _attach_router_status(settings: dict) -> dict:
+    settings.pop("openrouter_api_key", None)
+    settings.pop("openrouter_model", None)
+    settings["perfient_router_model"] = str(
+        settings.get("perfient_router_model") or PERFIENT_ROUTER_DEFAULT_MODEL
+    ).strip()
+    settings["perfient_router_configured"] = model_registry.has_any_configured_provider()
+    settings["perfient_router_providers"] = {
+        p: model_registry.is_provider_configured(p)
+        for p in sorted(SUPPORTED_ROUTER_PROVIDERS)
+    }
+    return settings
+
+
 @router.get('')
 @router.get('/')
-def get_box_settings(reveal_openrouter: bool = False):
+def get_box_settings():
     settings = server._load_box_settings()
     settings["searxng_url"] = server.SEARXNG_URL
-    raw_key = settings.get("openrouter_api_key", "")
-    settings["openrouter_api_key_configured"] = bool(raw_key)
-    if not reveal_openrouter:
-        settings["openrouter_api_key"] = "••••••••" if raw_key else ""
-    # Ensure app_states has defaults for core apps
+    _attach_router_status(settings)
     app_states = settings.get("app_states") or {}
     for app_id in BUILTIN_CORE_APPS:
         if app_id not in app_states:
@@ -102,7 +123,7 @@ def get_internet_settings(request: Request, response: Response):
 
 @router.get('/environment')
 def get_environment_settings(request: Request, response: Response, reveal: bool = False):
-    """Show appliance .env values in authenticated Settings; mask secrets by default."""
+    """Show appliance .env values in authenticated Settings; mask server secrets strictly."""
     server._require_app_hub_session(request)
     response.headers["Cache-Control"] = "no-store"
     env_path = Path(os.environ.get("PERFIENT_ENV_FILE", "/app-config/.env"))
@@ -118,10 +139,15 @@ def get_environment_settings(request: Request, response: Response, reveal: bool 
             name, value = name.strip(), value.strip()
             if name.startswith("export "):
                 name = name[7:].strip()
-            sensitive = any(part in name.upper() for part in ("SECRET", "PASSWORD", "TOKEN", "API_KEY", "ENCRYPTION_KEY", "CREDENTIAL"))
+            upper_name = name.upper()
+            server_only_secret = upper_name.startswith(_NEVER_REVEAL_ENV_PREFIXES)
+            sensitive = server_only_secret or any(
+                part in upper_name for part in ("SECRET", "PASSWORD", "TOKEN", "API_KEY", "ENCRYPTION_KEY", "CREDENTIAL")
+            )
+            allow_reveal = reveal and not server_only_secret
             items.append({
                 "name": name,
-                "value": value if reveal or not sensitive else ("••••••••" if value else "Not set"),
+                "value": value if (allow_reveal or not sensitive) else ("••••••••" if value else "Not set"),
                 "sensitive": sensitive,
                 "configured": bool(value),
             })
@@ -172,12 +198,11 @@ def update_box_settings(update: BoxSettingsUpdate):
         settings["internet_access"] = bool(update.internet_access)
     elif update.internet_access_agents is not None or update.internet_access_apps is not None or update.internet_access_plugins is not None:
         settings["internet_access"] = bool(settings.get("internet_access_agents") or settings.get("internet_access_apps") or settings.get("internet_access_plugins"))
-    if update.openrouter_api_key is not None:
-        cleaned_key = update.openrouter_api_key.strip()
-        if cleaned_key != "••••••••":
-            settings["openrouter_api_key"] = cleaned_key
-    if update.openrouter_model is not None:
-        settings["openrouter_model"] = update.openrouter_model.strip() or OPENROUTER_DEFAULT_MODEL
+    if update.perfient_router_model is not None:
+        chosen = update.perfient_router_model.strip() or PERFIENT_ROUTER_DEFAULT_MODEL
+        if model_registry.get_model(chosen) is None:
+            raise HTTPException(status_code=400, detail=f"Unknown Perfient Router model: {chosen}")
+        settings["perfient_router_model"] = chosen
     if update.app_states is not None:
         current_app_states = settings.get("app_states") or {}
         for app_id, state in update.app_states.items():
@@ -201,7 +226,4 @@ def update_box_settings(update: BoxSettingsUpdate):
         raise HTTPException(status_code=503, detail=f"Could not update internet access: {exc}") from exc
     server._save_box_settings(settings)
     settings["searxng_url"] = server.SEARXNG_URL
-    raw_key = settings.get("openrouter_api_key", "")
-    settings["openrouter_api_key_configured"] = bool(raw_key)
-    settings["openrouter_api_key"] = "••••••••" if raw_key else ""
-    return settings
+    return _attach_router_status(settings)

@@ -14,8 +14,7 @@ class BoxSettingsUpdate(BaseModel):
     internet_access_agents: list[str] | None = None
     internet_access_plugins: list[str] | None = None
     internet_access_apps: list[str] | None = None
-    openrouter_api_key: str | None = None
-    openrouter_model: str | None = None
+    perfient_router_model: str | None = None
     terminal_access_level: str | None = None
     terminal_auto_run: bool | None = None
     terminal_custom_allowed_commands: list[str] | None = None

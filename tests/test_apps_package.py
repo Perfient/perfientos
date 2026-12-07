@@ -614,6 +614,179 @@ endpoint_url: https://example.com/api
         self.manager.uninstall_app("runtime-app")
         self.assertFalse((self.apps_dir / "runtime-app").exists())
 
+    def test_my_finance_app_mounts_and_crud(self):
+        from unittest.mock import patch
+        from core.apps.manager import app_manager as global_app_manager
+
+        repo_root = Path(__file__).resolve().parent.parent
+        my_finance_dir = repo_root / "data" / "apps" / "my-finance"
+        self.assertTrue(my_finance_dir.is_dir())
+
+        report = AppSecurityScanner.scan_package(my_finance_dir)
+        self.assertTrue(report.passed, msg=f"Hazards: {report.hazards}")
+        self.assertEqual(report.status, SecurityStatus.VERIFIED)
+        self.assertEqual(report.score, 100)
+
+        global_app_manager.mount_installed_apps(server.app)
+        mod = global_app_manager.get_app_module("my-finance")
+        self.assertIsNotNone(mod)
+
+        # Verify static frontend is served at /apps/my-finance/
+        html_res = self.client.get("/apps/my-finance/")
+        self.assertEqual(html_res.status_code, 200)
+        self.assertIn("My Finance", html_res.text)
+        self.assertIn('credentials: "same-origin"', html_res.text)
+
+        # Isolate SQLite DB writes to temp_dir and exercise full CRUD
+        temp_db_dir = Path(self.temp_dir) / "finance_db"
+        temp_db_dir.mkdir(parents=True, exist_ok=True)
+        with patch.object(mod.sdk.database, "_db_dir", temp_db_dir):
+            mod.initialize_database()
+
+            sum_res = self.client.get("/api/my-finance/summary?month=2026-12")
+            self.assertEqual(sum_res.status_code, 200)
+            self.assertEqual(sum_res.json()["income_cents"], 0)
+
+            tx_in = self.client.post(
+                "/api/my-finance/transactions",
+                json={
+                    "kind": "income",
+                    "amount": "2500.00",
+                    "category": "Salary",
+                    "description": "December payroll",
+                    "occurred_on": "2026-12-01",
+                },
+            )
+            self.assertEqual(tx_in.status_code, 201)
+
+            tx_out = self.client.post(
+                "/api/my-finance/transactions",
+                json={
+                    "kind": "expense",
+                    "amount": "125.50",
+                    "category": "Food",
+                    "description": "Groceries",
+                    "occurred_on": "2026-12-02",
+                },
+            )
+            self.assertEqual(tx_out.status_code, 201)
+            tx_out_id = tx_out.json()["id"]
+
+            budget_put = self.client.put(
+                "/api/my-finance/budgets/Food?month=2026-12",
+                json={"amount": "400.00"},
+            )
+            self.assertEqual(budget_put.status_code, 200)
+
+            sum_after = self.client.get("/api/my-finance/summary?month=2026-12").json()
+            self.assertEqual(sum_after["income_cents"], 250000)
+            self.assertEqual(sum_after["expense_cents"], 12550)
+            self.assertEqual(sum_after["net_cents"], 237450)
+            self.assertEqual(sum_after["budget_cents"], 40000)
+
+            budgets = self.client.get("/api/my-finance/budgets?month=2026-12").json()["budgets"]
+            self.assertEqual(len(budgets), 1)
+            self.assertEqual(budgets[0]["spent_cents"], 12550)
+
+            tx_list = self.client.get("/api/my-finance/transactions?month=2026-12").json()["transactions"]
+            self.assertEqual(len(tx_list), 2)
+
+            self.assertEqual(self.client.delete(f"/api/my-finance/transactions/{tx_out_id}").status_code, 200)
+            self.assertEqual(self.client.delete("/api/my-finance/budgets/Food?month=2026-12").status_code, 200)
+
+    def test_frontend_only_mount_and_unmount_and_startup_sync(self):
+        from fastapi import FastAPI
+
+        iso_app = FastAPI()
+        iso_client = TestClient(iso_app)
+
+        disk_pkg = self.apps_dir / "static-notes"
+        (disk_pkg / "frontend").mkdir(parents=True)
+        (disk_pkg / "perfient.yaml").write_text(
+            "id: static-notes\nname: Static Notes\nversion: 1.0.0\nruntime: python:3.12\nentrypoints:\n  frontend: frontend/index.html\n",
+            encoding="utf-8",
+        )
+        (disk_pkg / "permissions.yaml").write_text("{}\n", encoding="utf-8")
+        (disk_pkg / "frontend" / "index.html").write_text("<html><body>Static App OK</body></html>", encoding="utf-8")
+
+        # mount_installed_apps should sync disk apps into DB and mount frontend-only apps
+        self.manager.mount_installed_apps(iso_app)
+        res = iso_client.get("/apps/static-notes/")
+        self.assertEqual(res.status_code, 200)
+        self.assertIn("Static App OK", res.text)
+
+        # Unmounting should remove /apps/static-notes/
+        self.assertTrue(self.manager.unmount_app_routes("static-notes", iso_app))
+        res_after = iso_client.get("/apps/static-notes/")
+        self.assertEqual(res_after.status_code, 404)
+
+    def test_reimport_reloads_backend_router(self):
+        from fastapi import FastAPI
+
+        iso_app = FastAPI()
+        iso_client = TestClient(iso_app)
+        self.manager._fastapi_app = iso_app
+
+        src_dir = Path(self.temp_dir) / "reload-src"
+        (src_dir / "backend").mkdir(parents=True)
+        (src_dir / "perfient.yaml").write_text(
+            "id: reload-app\nname: Reload App\nversion: 1.0.0\nruntime: python:3.12\nentrypoints:\n  backend: backend/router.py:router\n",
+            encoding="utf-8",
+        )
+        (src_dir / "permissions.yaml").write_text("{}\n", encoding="utf-8")
+        (src_dir / "backend" / "router.py").write_text(
+            'from fastapi import APIRouter\nrouter = APIRouter(prefix="/api/reload-app")\n@router.get("/ver")\ndef ver(): return {"v": 1}\n',
+            encoding="utf-8",
+        )
+
+        self.manager.import_package_from_directory(src_dir)
+        self.manager.mount_app_routes("reload-app", iso_app)
+        self.assertEqual(iso_client.get("/api/reload-app/ver").json()["v"], 1)
+
+        # Update backend code and re-import
+        (src_dir / "backend" / "router.py").write_text(
+            'from fastapi import APIRouter\nrouter = APIRouter(prefix="/api/reload-app")\n@router.get("/ver")\ndef ver(): return {"v": 2}\n',
+            encoding="utf-8",
+        )
+        self.manager.import_package_from_directory(src_dir)
+        self.assertEqual(iso_client.get("/api/reload-app/ver").json()["v"], 2)
+
+    def test_hub_custom_app_launch_and_extensions_frontend_metadata(self):
+        repo_root = Path(__file__).resolve().parent.parent
+        hub_js = (repo_root / "frontend" / "js" / "hub.js").read_text(encoding="utf-8")
+        self.assertIn("function openCustomAppInTab(", hub_js)
+        self.assertIn("window.openCustomAppInTab = openCustomAppInTab;", hub_js)
+        self.assertIn("openAppByNameOrId(item.id, item);", hub_js)
+
+        ext_res = self.client.get("/api/extensions")
+        self.assertEqual(ext_res.status_code, 200)
+        apps = ext_res.json().get("apps", [])
+        my_fin = next((a for a in apps if a.get("id") == "my-finance"), None)
+        self.assertIsNotNone(my_fin)
+        self.assertTrue(my_fin.get("has_frontend"))
+        self.assertEqual(my_fin.get("frontend_url"), "/apps/my-finance/")
+
+    def test_kb_and_starter_template_valid(self):
+        import subprocess
+        repo_root = Path(__file__).resolve().parent.parent
+        check_res = subprocess.run(
+            [sys.executable, str(repo_root / "scripts" / "update_app_knowledge_base.py"), "--check"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(check_res.returncode, 0, msg=check_res.stdout + check_res.stderr)
+
+        from routers.apps import STARTER_TEMPLATE_FILES
+        tmpl_dir = Path(self.temp_dir) / "starter-template-scan"
+        for rel_path, content in STARTER_TEMPLATE_FILES.items():
+            dest = tmpl_dir / rel_path
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(content, encoding="utf-8")
+
+        report = AppSecurityScanner.scan_package(tmpl_dir)
+        self.assertTrue(report.passed, msg=f"Starter template hazards: {report.hazards}")
+        self.assertEqual(report.score, 100)
+
 
 if __name__ == "__main__":
 

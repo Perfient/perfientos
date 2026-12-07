@@ -13,7 +13,7 @@ services:
       - SANDBOX_RUNTIME_CONTAINER_IMAGE=docker.all-hands.dev/all-hands-ai/runtime:latest
       - LLM_BASE_URL=${INFERENCE_BASE_URL:-http://llama-cpp:8080/v1}
       - LLM_MODEL=${CHAT_MODEL_NAME:-Qwen2.5-Coder-7B-Instruct-GGUF}
-      - LLM_API_KEY=${OPENROUTER_API_KEY:-local}
+      - LLM_API_KEY=${PERFIENT_ROUTER_VLLM_API_KEY:-local}
       - WORKSPACE_BASE=/workspace
     volumes:
       - openhands-state:/.openhands-state

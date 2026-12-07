@@ -12,8 +12,13 @@ services:
     environment:
       - LLAMA_ARG_HOST=0.0.0.0
       - LLAMA_ARG_PORT=8080
-      - LLAMA_ARG_CTX_SIZE=${LLAMA_CPP_CTX_SIZE:-65536}
+      - LLAMA_ARG_CTX_SIZE=${LLAMA_CPP_CTX_SIZE:-16384}
       - LLAMA_ARG_N_PARALLEL=${LLAMA_CPP_PARALLEL:-1}
+      - LLAMA_ARG_BATCH=${LLAMA_CPP_BATCH_SIZE:-1024}
+      - LLAMA_ARG_UBATCH=${LLAMA_CPP_UBATCH_SIZE:-512}
+      - LLAMA_ARG_FLASH_ATTN=1
+      - LLAMA_ARG_CACHE_TYPE_K=q8_0
+      - LLAMA_ARG_CACHE_TYPE_V=q8_0
       - LLAMA_ARG_HF_REPO=${LLAMA_CPP_HF_REPO:-Qwen/Qwen2.5-Coder-7B-Instruct-GGUF:Q4_K_M}
     volumes:
       - llama-cpp-models:/models

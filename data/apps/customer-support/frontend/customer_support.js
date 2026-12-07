@@ -174,7 +174,7 @@
         localGroup.label = '⚡ Local Models (Appliance)';
 
         const cloudGroup = document.createElement('optgroup');
-        cloudGroup.label = '🌐 Frontier Cloud Models (OpenRouter)';
+        cloudGroup.label = '🇪🇺 Perfient Router (EU Cloud)';
 
         const defaultLocal = [
             { id: 'user.my-local-agent-router', name: '⚡ Smart Local (Agent Router)' },
@@ -184,13 +184,10 @@
         ];
 
         const defaultCloud = [
-            { id: 'google/gemini-2.0-flash-001', name: '⚡ Gemini 2.0 Flash (Fastest, Recommended)' },
-            { id: 'openai/gpt-4o-mini', name: '🚀 GPT-4o Mini (Fast & Smart)' },
-            { id: 'anthropic/claude-3.5-sonnet', name: '🧠 Claude 3.5 Sonnet' },
-            { id: 'openai/gpt-4o', name: '✨ GPT-4o' },
-            { id: 'deepseek/deepseek-chat', name: '⚡ DeepSeek V3' },
-            { id: 'meta-llama/llama-3.3-70b-instruct', name: '🦙 Llama 3.3 70B' },
-            { id: 'qwen/qwen-2.5-coder-32b-instruct', name: '💻 Qwen 2.5 Coder 32B' }
+            { id: 'perfient/mistral-small-eu-free', name: 'Mistral Small (EU Free) · EU-Hosted · Free' },
+            { id: 'perfient/mistral-large-eu', name: 'Mistral Large (EU) · EU-Hosted · 2/6 cr/1K' },
+            { id: 'perfient/llama-3.3-70b-eu', name: 'Llama 3.3 70B (Scaleway EU) · EU-Hosted · 1/1.5 cr/1K' },
+            { id: 'perfient/qwen-2.5-coder-32b-eu', name: 'Qwen 2.5 Coder 32B (Scaleway EU) · EU-Hosted · 1/1.5 cr/1K' }
         ];
 
         const locals = (modelsData && Array.isArray(modelsData.local_models) && modelsData.local_models.length) ? modelsData.local_models : defaultLocal;
@@ -219,7 +216,7 @@
             const val = modelSelect.value;
             const provInput = document.getElementById('cs-ai-provider');
             if (provInput) {
-                provInput.value = val.includes('/') ? 'openrouter' : 'gaia';
+                provInput.value = val.startsWith('byok/') ? 'byok' : (val.includes('/') ? 'perfient-router' : 'gaia');
             }
         };
     }
@@ -253,7 +250,7 @@
         setCheck('cs-gen-enabled', gen.enabled !== false);
 
         // Tab D: AI Configuration
-        setVal('cs-ai-provider', ai.model_provider || (ai.model_name?.includes('/') ? 'openrouter' : 'gaia'));
+        setVal('cs-ai-provider', ai.model_provider || (ai.model_name?.startsWith('byok/') ? 'byok' : (ai.model_name?.includes('/') ? 'perfient-router' : 'gaia')));
         if (ai.model_name) setVal('cs-ai-model-select', ai.model_name);
         setVal('cs-ai-embedding-model', ai.embedding_model || 'nomic-embed-text-v1.5-GGUF');
         setVal('cs-ai-temp', ai.temperature !== undefined ? ai.temperature : 0.2);

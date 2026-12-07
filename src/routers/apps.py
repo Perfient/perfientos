@@ -136,7 +136,7 @@ builtin: false
 models:
   chat:
     - default
-    - openrouter/*
+    - perfient/*
   embeddings:
     - default
 network:
@@ -155,6 +155,10 @@ This application runs inside the PerfientOS modular App Hub.
 - `permissions.yaml`: Security grants for storage, AI models, and network access.
 - `backend/router.py`: FastAPI router mounted at `/api/my-custom-app`.
 - `frontend/index.html`: Responsive web interface mounted at `/apps/my-custom-app/`.
+
+## Launch & API
+- Open the app directly from **App Hub** (`🚀 Open` -> `/apps/my-custom-app/`).
+- Backend API routes are mounted at `/api/my-custom-app/...` and require an active PerfientOS user session.
 
 ## Packaging
 From inside the project folder:
@@ -177,34 +181,35 @@ class ChatRequest(BaseModel):
     message: str
 
 @router.get("/status")
-async def get_status():
+async def get_status(request: Request):
+    user = sdk.auth.require_user(request)
     return {
         "status": "online",
         "app_id": sdk.app_id,
+        "user": user,
         "storage": str(sdk.storage.get_app_dir()),
     }
 
 @router.post("/chat")
 async def chat_handler(req: ChatRequest, request: Request):
-    if not req.message.strip():
+    user = sdk.auth.require_user(request)
+    prompt = req.message.strip()
+    if not prompt:
         raise HTTPException(status_code=400, detail="Message cannot be empty.")
-    
-    payload = {
-        "messages": [
-            {"role": "system", "content": "You are a helpful PerfientOS AI assistant."},
-            {"role": "user", "content": req.message}
-        ],
-        "temperature": 0.4
-    }
+
     try:
-        resp = sdk.ai.post_lemonade(payload)
-        data = resp.json()
-        return {"reply": data["choices"][0]["message"]["content"]}
+        reply = sdk.ai.complete(
+            prompt=prompt,
+            system_prompt="You are a helpful PerfientOS AI assistant.",
+            temperature=0.4,
+            user_id=user,
+        )
+        return {"reply": reply or "No response returned."}
     except Exception:
         chunks = []
-        for chunk in sdk.ai.stream_openrouter(prompt=req.message):
-            if chunk.get("type") == "content":
-                chunks.append(chunk.get("content", ""))
+        for chunk in sdk.ai.stream_router(prompt=prompt, user_id=user):
+            if chunk.get("type") == "chunk":
+                chunks.append(chunk.get("text", ""))
         return {"reply": "".join(chunks) or "AI service temporarily offline."}
 """,
     "frontend/index.html": """<!DOCTYPE html>
@@ -283,7 +288,10 @@ async def chat_handler(req: ChatRequest, request: Request):
 </head>
 <body>
   <div class="container">
-    <h1>🚀 My Custom App</h1>
+    <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 6px;">
+      <h1 style="margin: 0;">🚀 My Custom App</h1>
+      <a href="/" style="color: var(--muted); font-size: 13px; text-decoration: none;">← PerfientOS</a>
+    </div>
     <p>Powered by PerfientOS Developer SDK &amp; Local AI Runtime.</p>
     <textarea id="promptInput" placeholder="Ask local AI model something..."></textarea>
     <button id="sendBtn">Send Message</button>
@@ -304,10 +312,16 @@ async def chat_handler(req: ChatRequest, request: Request):
       try {
         const res = await fetch('/api/my-custom-app/chat', {
           method: 'POST',
+          credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ message: msg })
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(res.status === 401
+            ? 'Please sign in to PerfientOS to use this app.'
+            : (data.detail || `Request failed (HTTP ${res.status})`));
+        }
         responseBox.textContent = data.reply || JSON.stringify(data);
       } catch (err) {
         responseBox.textContent = 'Error: ' + err.message;

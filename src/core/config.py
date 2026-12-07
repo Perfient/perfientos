@@ -5,6 +5,8 @@ import os
 import re
 import sys
 from pathlib import Path
+from typing import Optional
+from urllib.parse import urlparse
 
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
 CODE_RUNNER_IMAGE = os.environ.get("CODE_RUNNER_IMAGE", "perfient-code-runner:local")
@@ -92,8 +94,8 @@ QWEN_VL_MODEL = os.environ.get("QWEN_VL_MODEL", "Qwen2.5-VL-7B-Instruct-GGUF")
 QWEN_CODER_MODEL = os.environ.get("QWEN_CODER_MODEL", "Qwen2.5-Coder-7B-Instruct-GGUF")
 GEMMA_LOGIC_MODEL = os.environ.get("GEMMA_LOGIC_MODEL", "Gemma-4-E4B-it-GGUF")
 EMBEDDING_MODEL_NAME = os.environ.get("EMBEDDING_MODEL_NAME", "nomic-embed-text-v1.5-GGUF")
-QWEN_CODER_OPENROUTER_MODEL = os.environ.get("QWEN_CODER_OPENROUTER_MODEL", "qwen/qwen-2.5-coder-32b-instruct")
 CHAT_DB_PATH = os.environ.get("CHAT_DB_PATH", "/data/.perfient/chats.sqlite3")
+BILLING_DB_PATH = os.environ.get("BILLING_DB_PATH", "/data/.perfient/billing.sqlite3")
 SETTINGS_PATH = os.environ.get("SETTINGS_PATH", "/data/.perfient/settings.json")
 MAX_UPLOAD_BYTES = 1024 * 1024 * 1024
 def _resolve_repo_data_dir() -> Path:
@@ -141,12 +143,123 @@ def _int_env(name: str, default: int) -> int:
         return default
 
 
-OPENROUTER_API_URL = os.environ.get("OPENROUTER_API_URL", "https://openrouter.ai/api/v1/chat/completions")
-OPENROUTER_DEFAULT_MODEL = os.environ.get("OPENROUTER_DEFAULT_MODEL", "anthropic/claude-3.5-sonnet")
+# Perfient Router (EU-compliant cloud routing, ZDR & vLLM-ready)
+PERFIENT_CLOUD_ROUTER_URL = os.environ.get("PERFIENT_CLOUD_ROUTER_URL", "").strip().rstrip("/")
+PERFIENT_CLOUD_ROUTER_API_KEY = os.environ.get("PERFIENT_CLOUD_ROUTER_API_KEY", "").strip()
+PERFIENT_ROUTER_DEFAULT_MODEL = os.environ.get("PERFIENT_ROUTER_DEFAULT_MODEL", "perfient/mistral-small-eu-free").strip() or "perfient/mistral-small-eu-free"
+PERFIENT_ROUTER_ENFORCE_ZDR = os.environ.get("PERFIENT_ROUTER_ENFORCE_ZDR", "1").strip() == "1"
+PERFIENT_ROUTER_FREE_RPM = _int_env("PERFIENT_ROUTER_FREE_RPM", 20)
+PERFIENT_ROUTER_PAID_RPM = _int_env("PERFIENT_ROUTER_PAID_RPM", 60)
+
+# Server-only EU provider credentials and endpoints (never exposed to client bundles)
+MISTRAL_EU_API_KEY = os.environ.get("MISTRAL_EU_API_KEY", "").strip()
+MISTRAL_EU_BASE_URL = os.environ.get("MISTRAL_EU_BASE_URL", "https://api.mistral.ai/v1/chat/completions").strip()
+SCALEWAY_EU_API_KEY = os.environ.get("SCALEWAY_EU_API_KEY", "").strip()
+SCALEWAY_EU_BASE_URL = os.environ.get("SCALEWAY_EU_BASE_URL", "https://api.scaleway.ai/v1/chat/completions").strip()
+AZURE_OPENAI_EU_API_KEY = os.environ.get("AZURE_OPENAI_EU_API_KEY", "").strip()
+AZURE_OPENAI_EU_ENDPOINT = os.environ.get("AZURE_OPENAI_EU_ENDPOINT", "").strip().rstrip("/")
+AZURE_OPENAI_EU_API_VERSION = os.environ.get("AZURE_OPENAI_EU_API_VERSION", "2024-10-21").strip()
+VERTEX_EU_API_KEY = os.environ.get("VERTEX_EU_API_KEY", "").strip()
+VERTEX_EU_PROJECT = os.environ.get("VERTEX_EU_PROJECT", "").strip()
+VERTEX_EU_LOCATION = os.environ.get("VERTEX_EU_LOCATION", "europe-west4").strip()
+PERFIENT_ROUTER_VLLM_URL = os.environ.get("PERFIENT_ROUTER_VLLM_URL", "").strip()
+PERFIENT_ROUTER_VLLM_API_KEY = os.environ.get("PERFIENT_ROUTER_VLLM_API_KEY", "").strip()
+
+# Server-only Polar Merchant of Record billing configuration
+POLAR_ACCESS_TOKEN = os.environ.get("POLAR_ACCESS_TOKEN", "").strip()
+POLAR_WEBHOOK_SECRET = os.environ.get("POLAR_WEBHOOK_SECRET", "").strip()
+POLAR_SERVER = os.environ.get("POLAR_SERVER", "production").strip().lower() or "production"
+POLAR_SUCCESS_URL = os.environ.get("POLAR_SUCCESS_URL", "").strip()
+POLAR_CHECKOUT_URL = os.environ.get("POLAR_CHECKOUT_URL", "").strip()
+POLAR_CREDIT_PACKS_JSON = os.environ.get("POLAR_CREDIT_PACKS_JSON", "").strip()
+
+def resolve_remote_access_config(
+    *,
+    public_base_url: Optional[str] = None,
+    custom_app_domain: Optional[str] = None,
+    frp_subdomain: Optional[str] = None,
+    default_app_domain: str = "box.perfient.com",
+) -> dict[str, str]:
+    """Normalize remote access URL, custom app base domain, and tunnel subdomain.
+
+    Handles single-label PERFIENT_CUSTOM_APP_DOMAIN (e.g. "alpha") by treating it
+    as the box subdomain and resolving the base custom app domain from
+    PERFIENT_PUBLIC_BASE_URL or defaulting to "box.perfient.com".
+    """
+    raw_public = (
+        os.environ.get("PERFIENT_PUBLIC_BASE_URL", "")
+        if public_base_url is None
+        else public_base_url
+    ).strip().rstrip("/")
+    raw_app_domain = (
+        os.environ.get("PERFIENT_CUSTOM_APP_DOMAIN", "")
+        if custom_app_domain is None
+        else custom_app_domain
+    ).strip().lstrip(".").lower()
+    raw_subdomain = (
+        os.environ.get("FRP_SUBDOMAIN", "")
+        if frp_subdomain is None
+        else frp_subdomain
+    ).strip().lower()
+
+    parsed_public = (
+        urlparse(raw_public if "://" in raw_public else f"https://{raw_public}")
+        if raw_public
+        else None
+    )
+    public_scheme = (parsed_public.scheme or "https") if parsed_public else "https"
+    public_host = (parsed_public.hostname or "").strip().lower() if parsed_public else ""
+    public_port = f":{parsed_public.port}" if parsed_public and parsed_public.port else ""
+
+    subdomain = raw_subdomain
+    base_domain = raw_app_domain
+    if base_domain and "." not in base_domain:
+        # A single label such as "alpha" is the box subdomain, not the base wildcard domain.
+        if not subdomain:
+            subdomain = base_domain
+        if public_host and "." in public_host:
+            if subdomain and public_host.startswith(f"{subdomain}."):
+                candidate = public_host[len(subdomain) + 1 :]
+                base_domain = candidate if "." in candidate else default_app_domain
+            elif public_host != subdomain:
+                base_domain = public_host
+            else:
+                base_domain = default_app_domain
+        else:
+            base_domain = default_app_domain
+    elif not base_domain:
+        base_domain = default_app_domain
+
+    if subdomain and base_domain.startswith(f"{subdomain}."):
+        remainder = base_domain[len(subdomain) + 1 :]
+        if "." in remainder:
+            base_domain = remainder
+
+    remote_domain = raw_public
+    if subdomain and base_domain:
+        qualified_host = f"{subdomain}.{base_domain}"
+        if not remote_domain:
+            remote_domain = f"https://{qualified_host}"
+        elif public_host in {base_domain, subdomain}:
+            # Upgrade bare base domain (e.g. https://box.perfient.com) to https://alpha.box.perfient.com.
+            remote_domain = f"{public_scheme}://{qualified_host}{public_port}"
+
+    remote_host = ""
+    if remote_domain:
+        parsed_remote = urlparse(remote_domain if "://" in remote_domain else f"https://{remote_domain}")
+        remote_host = (parsed_remote.hostname or "").strip().lower()
+
+    return {
+        "remote_domain": remote_domain,
+        "remote_host": remote_host,
+        "custom_app_domain": base_domain,
+        "subdomain": subdomain,
+    }
+
 
 PERFIENT_LOCAL_DOMAIN = os.environ.get("PERFIENT_LOCAL_DOMAIN", "http://localhost").strip().rstrip("/") or "http://localhost"
 PERFIENT_PUBLIC_BASE_URL = os.environ.get("PERFIENT_PUBLIC_BASE_URL", "").strip().rstrip("/")
-PERFIENT_CUSTOM_APP_DOMAIN = os.environ.get("PERFIENT_CUSTOM_APP_DOMAIN", "box.perfient.com").strip().lstrip(".").lower() or "box.perfient.com"
+PERFIENT_CUSTOM_APP_DOMAIN = resolve_remote_access_config()["custom_app_domain"]
 
 FRP_SERVER_ADDR = os.environ.get("FRP_SERVER_ADDR", "").strip()
 FRP_SERVER_PORT = _int_env("FRP_SERVER_PORT", 7000)
@@ -218,8 +331,7 @@ DEFAULT_BOX_SETTINGS = {
     "internet_access_agents": ["general"],
     "internet_access_plugins": [],
     "internet_access_apps": [],
-    "openrouter_api_key": "",
-    "openrouter_model": OPENROUTER_DEFAULT_MODEL,
+    "perfient_router_model": PERFIENT_ROUTER_DEFAULT_MODEL,
     "app_states": {
         "files": True,
         "chat": True,

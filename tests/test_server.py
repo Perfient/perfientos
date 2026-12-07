@@ -238,5 +238,236 @@ class TestServerCore(unittest.TestCase):
             )
         self.assertIsNone(ext_fail)
 
+    def test_agent_system_prompt_includes_query_language_rule(self):
+        """All agent system prompts must instruct the model to reply in the user's query language."""
+        from unittest.mock import patch
+        import server
+
+        dummy_agent = {"id": "general", "system_prompt": "Be helpful.", "skills": [], "tools": []}
+        with patch.object(server, "_load_box_settings", return_value={"box_language": "de"}):
+            normal_prompt = server._agent_system_prompt(dummy_agent, write_access=False, code_mode=False)
+            code_prompt = server._agent_system_prompt(dummy_agent, write_access=False, code_mode=True)
+            direct_code_prompt = server._code_mode_system_prompt(server.ChatRequest(prompt="Hallo"))
+        for text in (normal_prompt, code_prompt, direct_code_prompt):
+            self.assertIn("Language Rule (Mandatory):", text)
+            self.assertIn("exact same language as the user's latest message", text)
+            self.assertIn("default to German", text)
+
+        with patch.dict(server._load_box_settings.__globals__, {}, clear=False):
+            pass
+        with patch.object(server, "_load_box_settings", return_value={"box_language": "en"}):
+            en_prompt = server._agent_system_prompt(dummy_agent, write_access=True, code_mode=False)
+        self.assertIn("default to English", en_prompt)
+
+    def test_llm_complete_sse_utf8_decoding(self):
+        """SSE streaming responses without explicit charset must be decoded as UTF-8, not ISO-8859-1."""
+        import json as _json
+        from unittest.mock import patch
+        import server
+
+        german_chunks = [
+            "Gerne erkläre ich Ihnen Quantencomputing in fünf Sätzen.\n\n",
+            "*   **Grundprinzip:** revolutionäres Verfahren, Probleme zu lösen.\n",
+            "*   **Verschränkung:** Zustände verknüpft, können.",
+        ]
+
+        class _FakeStreamResponse:
+            status_code = 200
+            headers = {"Content-Type": "text/event-stream"}
+            encoding = "ISO-8859-1"  # requests default when Content-Type lacks charset
+
+            def iter_lines(self, decode_unicode=False):
+                for piece in german_chunks:
+                    payload = "data: " + _json.dumps(
+                        {"choices": [{"delta": {"content": piece}}]},
+                        ensure_ascii=False,
+                    )
+                    yield payload if decode_unicode else payload.encode("utf-8")
+                done = "data: [DONE]"
+                yield done if decode_unicode else done.encode("utf-8")
+
+        with patch.object(server, "_post_lemonade", return_value=_FakeStreamResponse()):
+            out = server.llm_complete(
+                "System",
+                [{"role": "user", "content": "Erkläre Quantencomputing"}],
+            )
+        self.assertEqual(out, "".join(german_chunks))
+        self.assertIn("erkläre", out)
+        self.assertIn("fünf Sätzen", out)
+        self.assertIn("Verschränkung", out)
+        self.assertNotIn("Ã¤", out)
+        self.assertNotIn("Ã¼", out)
+
+    def test_current_datetime_context_uses_client_timezone_and_no_forced_utc_header(self):
+        """Clock context should reflect client timezone/offset and never force a UTC timestamp header."""
+        from datetime import datetime, timezone
+        from unittest.mock import patch
+        import server
+
+        fixed_utc = datetime(2026, 11, 26, 10, 47, 0, tzinfo=timezone.utc)
+
+        class _FixedDateTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return fixed_utc if tz == timezone.utc else fixed_utc.astimezone(tz)
+
+        with patch.object(server, "datetime", _FixedDateTime):
+            ctx_berlin = server._current_datetime_context(
+                client_timezone="Europe/Berlin",
+                client_utc_offset_minutes=60,
+            )
+            ctx_ist = server._current_datetime_context(
+                client_timezone=None,
+                client_utc_offset_minutes=330,
+            )
+            turn_note = server._with_current_datetime(
+                "Erkläre KI",
+                client_timezone="Europe/Berlin",
+                client_utc_offset_minutes=60,
+            )
+
+        self.assertIn("User local time: Thursday, November 26, 2026 11:47:00", ctx_berlin)
+        self.assertIn("UTC+01:00", ctx_berlin)
+        self.assertNotIn("Always state the current date & time clearly in your response", ctx_berlin)
+        self.assertNotIn("Always include the current date and time", server.CODE_MODE_SYSTEM_PROMPT)
+        self.assertIn("16:17:00", ctx_ist)
+        self.assertIn("UTC+05:30", ctx_ist)
+        self.assertIn("11:47:00", turn_note)
+        self.assertIn("Erkläre KI", turn_note)
+
+    def test_local_llm_streaming_chunks_and_static_kv_cache_prompt(self):
+        """Local LLM and external runtimes should emit SSE chunks live; system prompt clock policy stays static for KV caching."""
+        import json as _json
+        import re
+        from unittest.mock import patch
+        import server
+
+        class _StreamResp:
+            status_code = 200
+            headers = {"Content-Type": "text/event-stream"}
+            encoding = "ISO-8859-1"
+
+            def __init__(self, pieces):
+                self._pieces = pieces
+
+            def raise_for_status(self):
+                return None
+
+            def iter_lines(self, decode_unicode=False):
+                for piece in self._pieces:
+                    line = "data: " + _json.dumps({"choices": [{"delta": {"content": piece}}]}, ensure_ascii=False)
+                    yield line if decode_unicode else line.encode("utf-8")
+                done = "data: [DONE]"
+                yield done if decode_unicode else done.encode("utf-8")
+
+        emitted_local: list[str] = []
+        with patch.object(server, "_post_lemonade", return_value=_StreamResp(["Hallo", " Welt", "!"])):
+            full = server.llm_complete(
+                "System",
+                [{"role": "user", "content": "Hi"}],
+                on_chunk=emitted_local.append,
+            )
+        self.assertEqual(full, "Hallo Welt!")
+        self.assertEqual(emitted_local, ["Hallo", " Welt", "!"])
+
+        seen_payloads: list[dict] = []
+
+        def _fake_ext_post(url, headers=None, json=None, timeout=300, stream=False):
+            seen_payloads.append(dict(json or {}))
+            return _StreamResp(["Grüezi", "!"])
+
+        emitted_gaia: list[str] = []
+        with patch.dict(os.environ, {"GAIA_CHAT_URL": "http://gaia:8080/v1/chat/completions"}, clear=False), \
+             patch.object(server.requests, "post", side_effect=_fake_ext_post):
+            ext_out = server._call_external_agent_runtime(
+                "gaia",
+                "Sys",
+                [{"role": "user", "content": "Hi"}],
+                on_chunk=emitted_gaia.append,
+            )
+        self.assertEqual(ext_out, ("Grüezi!", server.GAIA_AGENT_MODEL))
+        self.assertTrue(seen_payloads[-1].get("stream"))
+        self.assertEqual(emitted_gaia, ["Grüezi", "!"])
+
+        static_policy = server._static_datetime_policy()
+        self.assertIsNone(re.search(r"\b\d{2}:\d{2}:\d{2}\b", static_policy))
+
+        hi_req = server.ChatRequest(prompt="Hi", mode="chat")
+        doc_req = server.ChatRequest(prompt="Search my documents for invoice.pdf", mode="chat")
+        self.assertTrue(server._is_simple_conversational_turn("Hi", hi_req, set(), []))
+        self.assertFalse(server._is_simple_conversational_turn("Search my documents for invoice.pdf", doc_req, {"search_documents"}, []))
+
+    def test_local_model_idle_warmup_plan_step(self):
+        """Idle local inference adds a live warmup step to chat plan steps and completes it on first chunk."""
+        import asyncio
+        import json as _json
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import server
+        from core.apps.manager import app_manager
+
+        chat_router = app_manager.get_app_module("chat")
+
+        with patch.object(server, "_LAST_LOCAL_INFERENCE_AT", 0.0):
+            self.assertTrue(server.is_local_model_idle())
+            server.mark_local_inference_active(now=1000.0)
+            self.assertFalse(server.is_local_model_idle(now=1010.0))
+            self.assertTrue(
+                server.is_local_model_idle(now=1000.0 + server.LOCAL_MODEL_IDLE_WARMUP_SECONDS + 1.0)
+            )
+
+        local_req = server.ChatRequest(prompt="Hi", mode="chat")
+        cloud_req = server.ChatRequest(prompt="Hi", mode="chat", frontier_model="byok/openai/gpt-4o")
+
+        with patch.object(server, "_LAST_LOCAL_INFERENCE_AT", 0.0):
+            idle_plan = chat_router.orchestrate_prompt_and_context(local_req)
+            self.assertTrue(idle_plan["model_warmup"])
+            warmup_tasks = [t for t in idle_plan["tasks"] if t.get("stage") == "warmup"]
+            self.assertEqual(len(warmup_tasks), 1)
+            self.assertEqual(warmup_tasks[0]["status"], "running")
+            self.assertIn("Warm up local model", warmup_tasks[0]["description"])
+            self.assertIn("from idle state", warmup_tasks[0]["description"])
+
+            cloud_plan = chat_router.orchestrate_prompt_and_context(cloud_req)
+            self.assertFalse(cloud_plan["model_warmup"])
+            self.assertFalse(any(t.get("stage") == "warmup" for t in cloud_plan["tasks"]))
+
+        with patch.object(server, "_LAST_LOCAL_INFERENCE_AT", 1000.0), \
+             patch.object(server, "is_local_model_idle", return_value=False):
+            warm_plan = chat_router.orchestrate_prompt_and_context(local_req)
+            self.assertFalse(warm_plan["model_warmup"])
+            self.assertFalse(any(t.get("stage") == "warmup" for t in warm_plan["tasks"]))
+
+        def _fake_stream_events(_req):
+            yield "data: " + _json.dumps({"type": "chunk", "text": "Hello"}) + "\n\n"
+            yield "data: " + _json.dumps({"type": "result", "data": {"content": "Hello", "model": "Qwen2.5-VL-7B-Instruct-GGUF"}}) + "\n\n"
+
+        with patch.object(server, "_LAST_LOCAL_INFERENCE_AT", 0.0), \
+             patch.object(server, "_stream_chat_events", side_effect=_fake_stream_events):
+            resp = chat_router.chat_stream(local_req, SimpleNamespace())
+
+            async def _collect():
+                out = []
+                async for item in resp.body_iterator:
+                    text = item.decode("utf-8") if isinstance(item, (bytes, bytearray)) else str(item)
+                    for line in text.splitlines():
+                        if line.startswith("data: "):
+                            out.append(_json.loads(line[6:].strip()))
+                return out
+
+            events = asyncio.run(_collect())
+
+        plan_events = [e["plan"] for e in events if e.get("type") == "plan"]
+        self.assertGreaterEqual(len(plan_events), 2)
+        first_warmup = next(t for t in plan_events[0]["tasks"] if t.get("stage") == "warmup")
+        updated_warmup = next(t for t in plan_events[1]["tasks"] if t.get("stage") == "warmup")
+        next_synth = plan_events[1]["tasks"][plan_events[1]["tasks"].index(updated_warmup) + 1]
+        self.assertEqual(first_warmup["status"], "running")
+        self.assertEqual(updated_warmup["status"], "done")
+        self.assertEqual(next_synth["status"], "running")
+
+        result_event = next(e["data"] for e in events if e.get("type") == "result")
+        self.assertTrue(all(t["status"] == "done" for t in result_event["plan"]["tasks"]))
+
 if __name__ == "__main__":
     unittest.main()

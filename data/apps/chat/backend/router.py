@@ -1,5 +1,5 @@
 """
-Chat, streaming completions, code sandbox execution, frontier LLM routing, and agent discovery router for Perfient Core.
+Chat, streaming completions, code sandbox execution, cloud LLM routing, and agent discovery router for Perfient Core.
 """
 import ast
 import json
@@ -30,7 +30,6 @@ from core.config import (
     GEMMA_LOGIC_MODEL,
     LOCAL_ROUTER_MODEL,
     QWEN_CODER_MODEL,
-    QWEN_CODER_OPENROUTER_MODEL,
     QWEN_VL_MODEL,
 )
 
@@ -71,25 +70,81 @@ class FrontierStreamRequest(BaseModel):
 @router.get('/api/agents')
 def list_agents():
     """List agents and the scan status of their skills (for the UI + auditing)."""
+    from core.runtime_manager import enrich_agent_runtime_fields
+    from routers.system import _snapshot_docker_containers
+
     agents_dict = server.load_agents()
-    return {"agents": [
-        {
-            "id": a["id"], "name": a["name"], "description": a["description"],
-            "icon": a["icon"], "tools": a["tools"], "keywords": a.get("keywords", []),
+    try:
+        snap = _snapshot_docker_containers()
+    except Exception as exc:
+        logging.getLogger(__name__).warning("Docker snapshot failed while listing agents: %s", exc)
+        snap = {
+            "available": False,
+            "project": "",
+            "by_name": {},
+            "by_project_service": {},
+            "project_containers": [],
+            "has_code_runner_image": False,
+        }
+
+    result_agents = []
+    for a in agents_dict.values():
+        aid = a.get("id", "")
+        try:
+            plugins_access = server._agent_plugin_access(aid)
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Plugin access check failed for agent '%s': %s", aid, exc)
+            plugins_access = []
+
+        try:
+            rt_fields = enrich_agent_runtime_fields(a, snap)
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Runtime enrichment failed for agent '%s': %s", aid, exc)
+            rt_fields = {
+                "runtime": str(a.get("runtime") or "native"),
+                "optional": bool(a.get("optional", False)),
+                "install_compose": str(a.get("install_compose") or ""),
+                "requires_service": False,
+                "service_id": "",
+                "service_running": a.get("enabled", True) is not False,
+                "service_status": "online" if a.get("enabled", True) is not False else "offline",
+                "docker_status": "unknown",
+                "install_job": None,
+                "agent_category": "app" if a.get("source_app") else ("installed" if a.get("enabled", True) is not False else "available"),
+            }
+
+        skills_payload = []
+        for s in a.get("skills", []) or []:
+            scan = s.get("scan") if isinstance(s.get("scan"), dict) else {}
+            sname = s.get("name", "")
+            skills_payload.append({
+                "name": sname,
+                "title": s.get("title", sname),
+                "description": s.get("description", ""),
+                "enabled": s.get("enabled", True),
+                "body": s.get("body", ""),
+                "tools": scan.get("tools", []),
+                "triggers": scan.get("triggers", []),
+                "issues": scan.get("issues", []),
+            })
+
+        result_agents.append({
+            "id": aid,
+            "name": a.get("name", aid),
+            "description": a.get("description", ""),
+            "icon": a.get("icon", "🤖"),
+            "tools": a.get("tools", []),
+            "keywords": a.get("keywords", []),
             "enabled": a.get("enabled", True),
             "source_app": a.get("source_app"),
             "source_app_name": a.get("source_app_name"),
             "instructions": a.get("system_prompt", ""),
-            "plugins": server._agent_plugin_access(a["id"]),
-            "skills": [{"name": s["name"], "title": s.get("title", s["name"]),
-                        "description": s["description"],
-                        "enabled": s["enabled"], "body": s["body"],
-                        "tools": s["scan"]["tools"], "triggers": s["scan"]["triggers"],
-                        "issues": s["scan"]["issues"]}
-                       for s in a.get("skills", [])],
-        }
-        for a in agents_dict.values()
-    ]}
+            "plugins": plugins_access,
+            "skills": skills_payload,
+            **rt_fields,
+        })
+
+    return {"agents": result_agents}
 
 
 @router.post('/api/code/apply')
@@ -727,6 +782,20 @@ def orchestrate_prompt_and_context(req: server.ChatRequest) -> dict:
         Path(target_folder_path).name if target_folder_path else
         (req.target_skill or req.target_agent or req.target_plugin or "workspace")
     )
+    is_cloud_model = _is_frontier_cloud_model((getattr(req, "frontier_model", "") or "").strip())
+    needs_model_warmup = (not is_cloud_model) and bool(
+        getattr(server, "is_local_model_idle", lambda: False)()
+    )
+    raw_model = (getattr(req, "model", "") or "").strip()
+    if raw_model and raw_model.lower() not in {"local", "none", "auto", "smart", "gaia", "user.my-local-agent-router"}:
+        warmup_model_label = raw_model
+    else:
+        warmup_model_label = (
+            (os.environ.get("CHAT_MODEL_NAME") or "").strip()
+            or getattr(server, "CHAT_MODEL_NAME", "")
+            or "local model"
+        )
+
     if mode == "code":
         tasks = [
             {
@@ -737,7 +806,7 @@ def orchestrate_prompt_and_context(req: server.ChatRequest) -> dict:
             {
                 "id": 2,
                 "description": f"Inspect workspace ({target_name}), compilers and terminal execution sandbox",
-                "status": "running"
+                "status": "done" if needs_model_warmup else "running"
             },
             {
                 "id": 3,
@@ -760,7 +829,7 @@ def orchestrate_prompt_and_context(req: server.ChatRequest) -> dict:
             {
                 "id": 2,
                 "description": f"Assemble context from {len(req.attachments)} file(s), targeted resource ({target_name}), and active tools",
-                "status": "running"
+                "status": "done" if needs_model_warmup else "running"
             },
             {
                 "id": 3,
@@ -774,6 +843,19 @@ def orchestrate_prompt_and_context(req: server.ChatRequest) -> dict:
             }
         ]
 
+    if needs_model_warmup:
+        tasks.insert(
+            2,
+            {
+                "id": 3,
+                "stage": "warmup",
+                "description": f"Warm up local model ({warmup_model_label}) from idle state",
+                "status": "running",
+            },
+        )
+        for idx, task in enumerate(tasks, start=1):
+            task["id"] = idx
+
     return {
         "intent": intent,
         "mode": mode,
@@ -782,6 +864,7 @@ def orchestrate_prompt_and_context(req: server.ChatRequest) -> dict:
         "plugins": active_plugins[:5],
         "tools": tools,
         "target_folder": target_folder_path,
+        "model_warmup": needs_model_warmup,
         "tasks": tasks
     }
 
@@ -884,28 +967,32 @@ def chat(req: server.ChatRequest):
 
 
 @router.post("/api/chat/frontier/stream")
-def frontier_stream_post(req: FrontierStreamRequest):
-    """Direct endpoint to route a sanitized prompt to OpenRouter cloud with real-time SSE token streaming."""
+def frontier_stream_post(req: FrontierStreamRequest, request: Request):
+    """Direct endpoint to route a sanitized prompt via Perfient Router with real-time SSE token streaming."""
+    from routers.billing import resolve_request_user
+    user_id = resolve_request_user(request)
+
     def event_generator() -> Iterator[str]:
         yield "data: " + json.dumps({
             "type": "status",
             "status": "thinking",
-            "message": f"Sanitizing locally & connecting to Frontier Cloud ({req.model_target})…"
+            "message": f"Sanitizing locally & routing via Perfient Router ({req.model_target})…"
         }) + "\n\n"
 
-        for event in server._stream_frontier_openrouter(
+        for event in server._stream_perfient_router(
             prompt=req.prompt,
             model_target=req.model_target,
             conversation_history=req.conversation_history,
             system_prompt=req.system_prompt,
             temperature=req.temperature,
             max_tokens=req.max_tokens,
+            user_id=user_id,
         ):
             yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
 
     return StreamingResponse(
         event_generator(),
-        media_type="text/event-stream",
+        media_type="text/event-stream; charset=utf-8",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
     )
 
@@ -925,11 +1012,14 @@ def _is_frontier_cloud_model(model_name: str) -> bool:
         return False
     if any(k in m for k in ["qwen2.5-coder", "qwen2.5-vl", "gemma-4", "nomic-embed", "flux.1-schnell"]):
         return False
-    return "/" in m
+    if m.startswith("byok/") or m.startswith("perfient/"):
+        return True
+    from ai.model_registry import model_registry
+    return model_registry.is_router_model(model_name.strip())
 
 
 @router.post('/api/chat/stream')
-def chat_stream(req: server.ChatRequest):
+def chat_stream(req: server.ChatRequest, request: Request):
     start_time = time.monotonic()
     orchestration = orchestrate_prompt_and_context(req)
 
@@ -965,27 +1055,49 @@ def chat_stream(req: server.ChatRequest):
                 if content:
                     history.append({"role": role, "content": content})
 
+            from routers.billing import resolve_request_user
+            user_id = resolve_request_user(request)
             streamed_full_content = []
-            for event in server._stream_frontier_openrouter(
+            router_meta = {}
+            had_error = False
+            for event in server._stream_perfient_router(
                 prompt=prompt,
                 model_target=frontier_model,
                 conversation_history=history,
                 system_prompt=system_prompt,
+                user_id=user_id,
             ):
                 if event.get("type") == "chunk":
                     streamed_full_content.append(event.get("text", ""))
-                yield 'data: ' + json.dumps(event, ensure_ascii=False) + '\n\n'
+                    yield 'data: ' + json.dumps(event, ensure_ascii=False) + '\n\n'
+                elif event.get("type") == "error":
+                    had_error = True
+                    yield 'data: ' + json.dumps(event, ensure_ascii=False) + '\n\n'
+                    return
+                elif event.get("type") == "result":
+                    router_meta = event.get("data") or {}
+                else:
+                    yield 'data: ' + json.dumps(event, ensure_ascii=False) + '\n\n'
 
+            if had_error:
+                return
             duration = round(time.monotonic() - start_time, 2)
             for t in orchestration["tasks"]:
                 t["status"] = "done"
-            full_text = "".join(streamed_full_content)
+            full_text = router_meta.get("content") or "".join(streamed_full_content)
             suggestions = generate_follow_up_suggestions(prompt, full_text, orchestration["intent"], orchestration)
             yield 'data: ' + json.dumps({
                 "type": "result",
                 "data": {
                     "mode": req.mode,
                     "content": full_text,
+                    "model": router_meta.get("model") or frontier_model,
+                    "provider": router_meta.get("provider"),
+                    "region_tag": router_meta.get("region_tag"),
+                    "billing_mode": router_meta.get("billing_mode"),
+                    "usage": router_meta.get("usage"),
+                    "credits_used": router_meta.get("credits_used", 0),
+                    "balance_remaining": router_meta.get("balance_remaining"),
                     "duration_seconds": duration,
                     "duration_formatted": f"{duration}s",
                     "plan": orchestration,
@@ -996,7 +1108,7 @@ def chat_stream(req: server.ChatRequest):
 
         return StreamingResponse(
             frontier_events(),
-            media_type="text/event-stream",
+            media_type="text/event-stream; charset=utf-8",
             headers={
                 "Cache-Control": "no-cache",
                 "Connection": "keep-alive",
@@ -1011,10 +1123,26 @@ def chat_stream(req: server.ChatRequest):
             "plan": orchestration
         }, ensure_ascii=False) + "\n\n"
 
+        warmup_marked_done = False
         for event_str in server._stream_chat_events(req):
             if event_str.startswith("data: "):
                 try:
                     payload = json.loads(event_str[6:].strip())
+                    if payload.get("type") == "chunk" and not warmup_marked_done:
+                        for idx, task in enumerate(orchestration["tasks"]):
+                            if task.get("stage") == "warmup" and task.get("status") == "running":
+                                task["status"] = "done"
+                                if (
+                                    idx + 1 < len(orchestration["tasks"])
+                                    and orchestration["tasks"][idx + 1].get("status") == "pending"
+                                ):
+                                    orchestration["tasks"][idx + 1]["status"] = "running"
+                                warmup_marked_done = True
+                                yield "data: " + json.dumps({
+                                    "type": "plan",
+                                    "plan": orchestration
+                                }, ensure_ascii=False) + "\n\n"
+                                break
                     if payload.get("type") == "result":
                         duration = round(time.monotonic() - start_time, 2)
                         data = payload.get("data") or {}
@@ -1034,7 +1162,7 @@ def chat_stream(req: server.ChatRequest):
 
     return StreamingResponse(
         local_events(),
-        media_type="text/event-stream",
+        media_type="text/event-stream; charset=utf-8",
         headers={
             "Cache-Control": "no-cache",
             "Connection": "keep-alive",

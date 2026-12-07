@@ -45,11 +45,14 @@ class TestDashboardAPI(unittest.TestCase):
         resources = data.get("resources", {})
         self.assertIn("disk", resources)
 
-        # Agent listings
+        # Agent listings (only installed, non-app agents per src/routers/dashboard.py)
         agents = data.get("agents", [])
         agent_ids = {a["id"] for a in agents}
-        self.assertIn("business-analyst", agent_ids)
-        self.assertIn("coding", agent_ids)
+        self.assertIn("general", agent_ids)
+        self.assertIn("research-analyst", agent_ids)
+        self.assertIn("devops-assistant", agent_ids)
+        self.assertNotIn("business-analyst", agent_ids)
+        self.assertNotIn("coding", agent_ids)
 
 
 if __name__ == "__main__":

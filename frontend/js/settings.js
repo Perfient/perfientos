@@ -52,7 +52,54 @@
 
         let deviceAccessDomains = { remote: '', local: window.location.origin };
 
-        function updateDeviceAccessUI(enabled, isRunning, remoteDomain, localDomain) {
+        function setDeviceAccessProviderView(provider) {
+            const selected = provider === 'perfient' ? 'perfient' : 'own';
+            document.querySelectorAll('input[name="device-access-provider"]').forEach(el => {
+                el.checked = el.value === selected;
+            });
+            const ownFields = document.getElementById('device-access-own-fields');
+            const perfientNotice = document.getElementById('device-access-perfient-notice');
+            if (ownFields) ownFields.style.display = selected === 'own' ? 'grid' : 'none';
+            if (perfientNotice) perfientNotice.style.display = selected === 'perfient' ? 'block' : 'none';
+        }
+
+        function populateDeviceAccessConfigForm(data) {
+            const cfg = (data && data.remote_config) || {};
+            const pubInput = document.getElementById('da-public-url');
+            const addrInput = document.getElementById('da-frp-addr');
+            const portInput = document.getElementById('da-frp-port');
+            const tokenInput = document.getElementById('da-frp-token');
+            const subInput = document.getElementById('da-frp-subdomain');
+            const sshInput = document.getElementById('da-frp-ssh-port');
+            const configNotice = document.getElementById('device-access-config-notice');
+
+            if (pubInput && cfg.public_base_url !== undefined) pubInput.value = cfg.public_base_url || '';
+            if (addrInput && cfg.frp_server_addr !== undefined) addrInput.value = cfg.frp_server_addr || '';
+            if (portInput && cfg.frp_server_port) portInput.value = String(cfg.frp_server_port);
+            if (tokenInput) {
+                tokenInput.value = '';
+                tokenInput.placeholder = cfg.frp_auth_token_configured
+                    ? 'Configured (leave blank to keep existing)'
+                    : 'Enter shared FRP auth token';
+            }
+            if (subInput && cfg.frp_subdomain !== undefined) subInput.value = cfg.frp_subdomain || '';
+            if (sshInput && cfg.frp_ssh_remote_port) sshInput.value = String(cfg.frp_ssh_remote_port);
+
+            const provider = (data && data.remote_provider) || cfg.provider || 'own';
+            setDeviceAccessProviderView(provider);
+
+            const setupBox = document.getElementById('device-access-setup-box');
+            if (setupBox && data && data.remote_configured === false) {
+                setupBox.style.display = 'block';
+                if (configNotice && !configNotice.textContent) {
+                    configNotice.textContent = provider === 'perfient'
+                        ? 'Please contact the Perfient team to provision your Perfient Server remote access.'
+                        : 'Remote access is not configured yet. Choose Own Server or Perfient Server above.';
+                }
+            }
+        }
+
+        function updateDeviceAccessUI(enabled, isRunning, remoteDomain, localDomain, remoteConfigured) {
             if (typeof remoteDomain === 'string') {
                 deviceAccessDomains.remote = remoteDomain.trim();
             }
@@ -63,31 +110,39 @@
             const text = document.getElementById('device-access-status-text');
             const badge = document.getElementById('device-access-endpoint-badge');
             const label = document.getElementById('device-access-endpoint-label');
+            const hasRemote = Boolean(deviceAccessDomains.remote) && remoteConfigured !== false;
             if (pill) {
-                if (enabled) {
+                if (enabled && hasRemote) {
                     pill.className = 'status-pill online';
                     pill.textContent = isRunning ? '● Remote Access Enabled' : '● Connecting Tunnel…';
+                } else if (enabled && !hasRemote) {
+                    pill.className = 'status-pill stopped';
+                    pill.textContent = '○ Remote Access Not Configured';
                 } else {
                     pill.className = 'status-pill stopped';
                     pill.textContent = '○ Local Network Only (Isolated)';
                 }
             }
             if (text) {
-                text.textContent = enabled
-                    ? 'Cloud tunnel is active. Box is accessible remotely.'
-                    : 'Cloud tunnel is stopped. Device is strictly restricted to local area network (LAN).';
+                if (!enabled) {
+                    text.textContent = 'Cloud tunnel is stopped. Device is strictly restricted to local area network (LAN).';
+                } else if (!hasRemote) {
+                    text.textContent = 'Remote server is not configured yet. Configure Own Server or contact the Perfient team.';
+                } else {
+                    text.textContent = 'Cloud tunnel is active. Box is accessible remotely.';
+                }
             }
             if (badge) {
                 const targetUrl = enabled
                     ? deviceAccessDomains.remote
                     : (deviceAccessDomains.local || window.location.origin);
-                if (targetUrl) {
+                if (targetUrl && (!enabled || hasRemote)) {
                     badge.textContent = targetUrl;
                     badge.href = targetUrl;
                     badge.style.pointerEvents = '';
                     badge.style.opacity = '';
                 } else {
-                    badge.textContent = 'Not configured (set PERFIENT_PUBLIC_BASE_URL in .env)';
+                    badge.textContent = 'Not configured';
                     badge.removeAttribute('href');
                     badge.style.pointerEvents = 'none';
                     badge.style.opacity = '0.75';
@@ -110,7 +165,8 @@
                 if (devAccessToggle) {
                     devAccessToggle.checked = isDevAccessEnabled;
                 }
-                updateDeviceAccessUI(isDevAccessEnabled, isTunnelRunning, data.remote_domain, data.local_domain);
+                updateDeviceAccessUI(isDevAccessEnabled, isTunnelRunning, data.remote_domain, data.local_domain, data.remote_configured);
+                populateDeviceAccessConfigForm(data);
             } catch (err) {
                 try {
                     const sRes = await fetch('/api/settings', { cache: 'no-store' });
@@ -338,49 +394,405 @@
         }
 
         let frontierKeyRevealed = false;
+        window.perfientModelCatalog = new Map();
 
-        async function loadFrontierSettings(reveal = false) {
+        function formatRouterModelOptionLabel(m) {
+            const region = m.regionTag || 'EU-Hosted';
+            const cost = m.isFree
+                ? 'Free'
+                : `${m.inputCreditRate}/${m.outputCreditRate} cr/1K`;
+            const unavail = m.available === false ? ' [Key not set]' : '';
+            return `${m.displayName || m.name || m.id} · ${region} · ${cost}${unavail}`;
+        }
+
+        function renderSelectedModelBadges(selectEl, badgeContainerId) {
+            const container = document.getElementById(badgeContainerId);
+            if (!container || !selectEl) return;
+            container.innerHTML = '';
+            const model = window.perfientModelCatalog.get(selectEl.value);
+            if (!model) return;
+
+            const addPill = (text, cls) => {
+                const span = document.createElement('span');
+                span.className = `model-badge-pill ${cls}`;
+                span.textContent = text;
+                container.appendChild(span);
+            };
+
+            if (model.billingMode === 'byok' || model.regionTag === 'BYOK') {
+                addPill('Your API Key', 'badge-byok');
+                addPill('0 cr', 'badge-free');
+                return;
+            }
+            if (model.regionTag) {
+                addPill(model.regionTag, 'badge-eu');
+            }
+            if (model.isFree) {
+                addPill('Free', 'badge-free');
+            } else {
+                addPill(`${model.inputCreditRate}/${model.outputCreditRate} cr/1K`, 'badge-cost');
+            }
+        }
+
+        async function parseJsonResponse(res) {
+            const rawText = await res.text();
+            const contentType = (res.headers.get('content-type') || '').toLowerCase();
+            if (contentType.includes('application/json') || rawText.trim().startsWith('{') || rawText.trim().startsWith('[')) {
+                try {
+                    return { ok: res.ok, status: res.status, data: JSON.parse(rawText), nonJson: false };
+                } catch (_) {}
+            }
+            const restartHint = res.status === 404
+                ? 'Cloud Models API route returned 404. Restart the perfient-core-os container (docker compose restart perfient-core-os) to load the updated backend.'
+                : `Server returned non-JSON HTTP ${res.status}.`;
+            return { ok: false, status: res.status, data: { detail: restartHint }, nonJson: true };
+        }
+
+        window.refreshCreditBalance = async function() {
+            const chatBal = document.getElementById('chat-credit-balance-text');
+            const codeBal = document.getElementById('code-credit-balance-text');
+            const settingsBal = document.getElementById('settings-credit-balance');
+            const packsGrid = document.getElementById('credit-packs-grid');
+            const ledgerBody = document.getElementById('credit-ledger-body');
+            try {
+                const res = await fetch('/api/billing/credits', { cache: 'no-store' });
+                const parsed = await parseJsonResponse(res);
+                if (!parsed.ok) {
+                    if (chatBal) chatBal.textContent = 'Credits: —';
+                    if (codeBal) codeBal.textContent = 'Credits: —';
+                    if (settingsBal) settingsBal.textContent = 'Unavailable';
+                    if (packsGrid) {
+                        packsGrid.innerHTML = '';
+                        const msg = document.createElement('div');
+                        msg.className = 'credit-pack-empty';
+                        msg.textContent = parsed.data?.detail || 'Credit service unavailable.';
+                        packsGrid.appendChild(msg);
+                    }
+                    return;
+                }
+                const data = parsed.data || {};
+                const balText = `${Number(data.balance || 0).toLocaleString()} cr`;
+                if (chatBal) chatBal.textContent = `Credits: ${balText}`;
+                if (codeBal) codeBal.textContent = `Credits: ${balText}`;
+                if (settingsBal) settingsBal.textContent = `${balText} (non-expiring)`;
+
+                if (packsGrid && Array.isArray(data.packs)) {
+                    packsGrid.innerHTML = '';
+                    const supportsDynamic = Boolean(data.supports_dynamic_checkout);
+                    const hasAnyStatic = data.packs.some(p => Boolean(p.checkout_url));
+                    if (!data.cloud_connected && !supportsDynamic && !hasAnyStatic) {
+                        const msg = document.createElement('div');
+                        msg.className = 'credit-pack-empty';
+                        msg.textContent = "Click 'Connect to Perfient Cloud' above to activate your free per-box account and buy non-expiring credit packs via Polar. Local AI and BYOK work without connecting.";
+                        packsGrid.appendChild(msg);
+                    } else {
+                        data.packs.forEach(pack => {
+                            const hasStaticUrl = Boolean(pack.checkout_url);
+                            const canBuy = supportsDynamic || hasStaticUrl;
+                            const useButton = supportsDynamic || !hasStaticUrl;
+                            const el = document.createElement(useButton ? 'button' : 'a');
+                            el.className = 'credit-pack-btn';
+                            if (!useButton) {
+                                el.href = pack.checkout_url;
+                                el.target = '_blank';
+                                el.rel = 'noopener noreferrer';
+                            } else {
+                                el.type = 'button';
+                                el.addEventListener('click', async () => {
+                                    const notice = document.getElementById('frontier-notice');
+                                    if (!canBuy) {
+                                        if (notice) notice.textContent = 'Set POLAR_ACCESS_TOKEN or POLAR_CHECKOUT_URL on the Perfient billing server to enable Polar checkout.';
+                                        return;
+                                    }
+                                    try {
+                                        if (notice) notice.textContent = 'Creating Polar checkout session…';
+                                        const res = await fetch('/api/billing/checkout', {
+                                            method: 'POST',
+                                            headers: { 'Content-Type': 'application/json' },
+                                            body: JSON.stringify({ pack_id: pack.id }),
+                                        });
+                                        const chk = await parseJsonResponse(res);
+                                        if (!chk.ok || !chk.data?.checkout_url) {
+                                            throw new Error(chk.data?.detail || 'Could not start Polar checkout');
+                                        }
+                                        if (notice) notice.textContent = '';
+                                        window.open(chk.data.checkout_url, '_blank', 'noopener,noreferrer');
+                                    } catch (err) {
+                                        if (notice) notice.textContent = err.message || 'Could not start Polar checkout.';
+                                    }
+                                });
+                            }
+                            const title = document.createElement('strong');
+                            title.textContent = pack.name || `${pack.credits} Credits`;
+                            const price = document.createElement('span');
+                            price.textContent = `${Number(pack.credits || 0).toLocaleString()} credits${pack.price_label ? ' · ' + pack.price_label : ''}`;
+                            const cta = document.createElement('span');
+                            cta.className = 'credit-pack-cta';
+                            cta.textContent = canBuy ? 'Buy Credits →' : 'Polar checkout not configured';
+                            el.append(title, price, cta);
+                            packsGrid.appendChild(el);
+                        });
+                    }
+                }
+
+                if (ledgerBody && Array.isArray(data.ledger)) {
+                    ledgerBody.innerHTML = '';
+                    if (!data.ledger.length) {
+                        ledgerBody.innerHTML = '<tr><td colspan="4">No transactions yet.</td></tr>';
+                    } else {
+                        data.ledger.slice(0, 20).forEach(entry => {
+                            const tr = document.createElement('tr');
+                            const delta = Number(entry.delta_credits || 0);
+                            const ref = entry.order_id || (entry.request_id ? entry.request_id.slice(0, 8) : '—');
+                            const dt = entry.created_at ? new Date(entry.created_at).toLocaleString() : '—';
+                            [entry.reason, delta >= 0 ? `+${delta}` : `${delta}`, ref, dt].forEach(val => {
+                                const td = document.createElement('td');
+                                td.textContent = String(val);
+                                tr.appendChild(td);
+                            });
+                            ledgerBody.appendChild(tr);
+                        });
+                    }
+                }
+            } catch (_) {
+                if (settingsBal) settingsBal.textContent = 'Unavailable';
+                if (packsGrid) packsGrid.innerHTML = '<div class="credit-pack-empty">Could not reach billing API.</div>';
+            }
+        };
+
+        async function loadBYOKProviders() {
+            const listEl = document.getElementById('byok-providers-list');
+            const notice = document.getElementById('byok-notice');
+            if (!listEl) return;
+            try {
+                const res = await fetch('/api/router/byok/providers', { cache: 'no-store' });
+                const parsed = await parseJsonResponse(res);
+                if (!parsed.ok) {
+                    listEl.innerHTML = '';
+                    throw new Error(parsed.data?.detail || 'Could not load BYOK providers');
+                }
+                const data = parsed.data || {};
+                listEl.innerHTML = '';
+                (data.providers || []).forEach(p => {
+                    const card = document.createElement('div');
+                    card.className = 'byok-card';
+
+                    const header = document.createElement('div');
+                    header.className = 'byok-card-header';
+                    const title = document.createElement('span');
+                    title.className = 'byok-card-title';
+                    title.textContent = p.name;
+                    const badge = document.createElement('span');
+                    badge.className = `byok-status-badge ${p.configured ? 'configured' : ''}`;
+                    badge.textContent = p.configured ? `Saved (${p.key_hint})` : 'Not configured';
+                    header.append(title, badge);
+
+                    const fields = document.createElement('div');
+                    fields.className = 'byok-card-fields';
+
+                    const keyInput = document.createElement('input');
+                    keyInput.type = 'password';
+                    keyInput.autocomplete = 'off';
+                    keyInput.placeholder = p.configured ? `Saved (${p.key_hint}) — enter new key to replace` : (p.placeholder || 'API Key');
+
+                    const modelInput = document.createElement('input');
+                    modelInput.type = 'text';
+                    modelInput.placeholder = 'Default model';
+                    modelInput.value = p.default_model || '';
+
+                    fields.append(keyInput, modelInput);
+
+                    let baseUrlInput = null;
+                    if (p.requires_base_url) {
+                        baseUrlInput = document.createElement('input');
+                        baseUrlInput.type = 'url';
+                        baseUrlInput.placeholder = 'https://your-endpoint.example/v1/chat/completions';
+                        baseUrlInput.value = p.base_url || '';
+                        fields.appendChild(baseUrlInput);
+                    }
+
+                    const actions = document.createElement('div');
+                    actions.className = 'byok-card-actions';
+
+                    const saveBtn = document.createElement('button');
+                    saveBtn.type = 'button';
+                    saveBtn.className = 'byok-save-btn';
+                    saveBtn.textContent = 'Save Key';
+                    saveBtn.addEventListener('click', async () => {
+                        if (notice) notice.textContent = `Saving ${p.name} key…`;
+                        try {
+                            const payload = {
+                                api_key: keyInput.value.trim() || null,
+                                default_model: modelInput.value.trim() || null,
+                                base_url: baseUrlInput ? baseUrlInput.value.trim() : null,
+                                enabled: true,
+                            };
+                            const saveRes = await fetch(`/api/router/byok/providers/${encodeURIComponent(p.provider)}`, {
+                                method: 'PUT',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify(payload),
+                            });
+                            const saveParsed = await parseJsonResponse(saveRes);
+                            if (!saveParsed.ok) throw new Error(saveParsed.data?.detail || 'Could not save API key');
+                            if (notice) notice.textContent = `✓ Saved ${p.name} personal API key.`;
+                            await loadBYOKProviders();
+                            if (window.refreshAllRouterModelSelects) await window.refreshAllRouterModelSelects();
+                        } catch (err) {
+                            if (notice) notice.textContent = err.message || 'Save failed';
+                        }
+                    });
+                    actions.appendChild(saveBtn);
+
+                    if (p.configured) {
+                        const delBtn = document.createElement('button');
+                        delBtn.type = 'button';
+                        delBtn.className = 'byok-delete-btn';
+                        delBtn.textContent = 'Remove';
+                        delBtn.addEventListener('click', async () => {
+                            try {
+                                const delRes = await fetch(`/api/router/byok/providers/${encodeURIComponent(p.provider)}`, { method: 'DELETE' });
+                                const delParsed = await parseJsonResponse(delRes);
+                                if (!delParsed.ok) throw new Error(delParsed.data?.detail || 'Remove failed');
+                                if (notice) notice.textContent = `Removed ${p.name} key.`;
+                                await loadBYOKProviders();
+                                if (window.refreshAllRouterModelSelects) await window.refreshAllRouterModelSelects();
+                            } catch (err) {
+                                if (notice) notice.textContent = err.message || 'Remove failed';
+                            }
+                        });
+                        actions.appendChild(delBtn);
+                    }
+
+                    card.append(header, fields, actions);
+                    listEl.appendChild(card);
+                });
+            } catch (err) {
+                listEl.innerHTML = '';
+                if (notice) notice.textContent = err.message || 'Could not load BYOK providers.';
+            }
+        }
+
+        function renderCloudConnection(status) {
+            const badge = document.getElementById('cloud-connect-badge');
+            const meta = document.getElementById('cloud-connect-meta');
+            const connectBtn = document.getElementById('cloud-connect-btn');
+            const disconnectBtn = document.getElementById('cloud-disconnect-btn');
+            const urlInput = document.getElementById('cloud-custom-url');
+            if (!status) return;
+            if (urlInput && !urlInput.value && (status.cloud_url || status.default_cloud_url)) {
+                urlInput.placeholder = status.cloud_url || status.default_cloud_url;
+            }
+            if (status.connected) {
+                if (badge) {
+                    badge.textContent = status.mode === 'env' ? 'Connected (.env)' : 'Connected';
+                    badge.classList.add('connected');
+                }
+                if (meta) {
+                    const parts = [];
+                    if (status.account_id) parts.push(`Account: ${status.account_id}`);
+                    if (status.key_hint) parts.push(`Key: ${status.key_hint}`);
+                    if (status.cloud_url) parts.push(status.cloud_url);
+                    meta.textContent = parts.length ? parts.join(' · ') : 'Connected to Perfient Cloud Router.';
+                }
+                if (connectBtn) {
+                    connectBtn.hidden = true;
+                }
+                if (disconnectBtn) {
+                    disconnectBtn.hidden = status.mode !== 'registered';
+                }
+            } else {
+                if (badge) {
+                    badge.textContent = 'Not connected';
+                    badge.classList.remove('connected');
+                }
+                if (meta) {
+                    meta.textContent = 'Opt-in only. No cloud account is created and no external requests leave this box until you click Connect.';
+                }
+                if (connectBtn) {
+                    connectBtn.hidden = false;
+                    connectBtn.disabled = false;
+                    connectBtn.textContent = 'Connect to Perfient Cloud';
+                }
+                if (disconnectBtn) {
+                    disconnectBtn.hidden = true;
+                }
+            }
+        }
+
+        async function loadCloudConnectionStatus() {
+            try {
+                const res = await fetch('/api/cloud/status', { cache: 'no-store' });
+                const parsed = await parseJsonResponse(res);
+                if (parsed.ok) {
+                    renderCloudConnection(parsed.data);
+                }
+            } catch (_) {}
+        }
+
+        async function loadFrontierSettings(_reveal = false) {
             const notice = document.getElementById('frontier-notice');
             const statusInput = document.getElementById('frontier-status');
-            const keyInput = document.getElementById('frontier-api-key');
-            const defaultModelInput = document.getElementById('frontier-default-model');
-            const revealBtn = document.getElementById('frontier-reveal-key');
-            if (notice) notice.textContent = 'Loading frontier settings…';
+            const defaultModelSelect = document.getElementById('frontier-default-model');
+            if (notice) notice.textContent = 'Loading Cloud Models & Perfient Router settings…';
             try {
-                const response = await fetch(`/api/settings?reveal_openrouter=${reveal}`, { cache: 'no-store' });
-                const data = await response.json();
-                if (!response.ok) throw new Error(data.detail || 'Could not load frontier settings');
-                if (data.openrouter_model && defaultModelInput) {
-                    defaultModelInput.value = data.openrouter_model;
-                }
-                const hasKey = Boolean(data.openrouter_api_key_configured);
-                if (window.updateAllFrontierModelSelects) {
-                    window.updateAllFrontierModelSelects(hasKey);
-                }
-                if (reveal && hasKey && data.openrouter_api_key) {
-                    keyInput.value = data.openrouter_api_key;
-                    keyInput.type = 'text';
-                    frontierKeyRevealed = true;
-                    if (revealBtn) revealBtn.textContent = 'Hide';
+                const [settingsRes, modelsRes] = await Promise.all([
+                    fetch('/api/settings', { cache: 'no-store' }),
+                    fetch('/api/router/models', { cache: 'no-store' }),
+                ]);
+                await loadCloudConnectionStatus();
+                const settingsParsed = await parseJsonResponse(settingsRes);
+                if (!settingsParsed.ok) throw new Error(settingsParsed.data?.detail || 'Could not load settings');
+                const data = settingsParsed.data || {};
+
+                let modelsData = { models: [] };
+                let modelsError = '';
+                const modelsParsed = await parseJsonResponse(modelsRes);
+                if (modelsParsed.ok) {
+                    modelsData = modelsParsed.data || { models: [] };
                 } else {
-                    keyInput.value = hasKey ? '••••••••' : '';
-                    keyInput.type = 'password';
-                    frontierKeyRevealed = false;
-                    keyInput.placeholder = hasKey ? '••••••••' : 'sk-or-v1-...';
-                    if (revealBtn) revealBtn.textContent = 'Reveal';
+                    modelsError = modelsParsed.data?.detail || '';
+                    const aiRes = await fetch('/api/ai/models', { cache: 'no-store' });
+                    const aiParsed = await parseJsonResponse(aiRes);
+                    if (aiParsed.ok && Array.isArray(aiParsed.data?.frontier_models)) {
+                        modelsData = { models: aiParsed.data.frontier_models };
+                    }
                 }
+
+                if (defaultModelSelect) {
+                    defaultModelSelect.innerHTML = '';
+                    (modelsData.models || []).forEach(m => {
+                        const opt = document.createElement('option');
+                        opt.value = m.id;
+                        opt.textContent = formatRouterModelOptionLabel(m);
+                        defaultModelSelect.appendChild(opt);
+                    });
+                    if (data.perfient_router_model) {
+                        defaultModelSelect.value = data.perfient_router_model;
+                    }
+                }
+
+                const configured = Boolean(data.perfient_router_configured || modelsData.perfient_router_configured);
                 if (statusInput) {
-                    statusInput.value = hasKey
-                        ? `Configured & Ready (${data.openrouter_model || 'anthropic/claude-3.5-sonnet'})`
-                        : 'No API key configured (using Local AI)';
+                    statusInput.value = configured
+                        ? `Cloud Router Ready (${data.perfient_router_model || 'perfient/mistral-small-eu-free'})`
+                        : 'No EU provider or central router configured (BYOK & Local AI active)';
                 }
                 if (notice) {
-                    notice.textContent = hasKey
-                        ? 'OpenRouter conduit ready. Data is stripped of PII locally before dispatch.'
-                        : 'Enter your OpenRouter API key above and click Save settings to enable frontier cloud models.';
+                    notice.textContent = modelsError
+                        ? modelsError
+                        : (configured
+                            ? 'Perfient Cloud Router active with Zero Data Retention & local PII scrubbing.'
+                            : 'Click "Connect to Perfient Cloud" above to activate EU Cloud Models & Polar credits, or add your own BYOK API keys below.');
+                }
+                await Promise.all([
+                    window.refreshCreditBalance(),
+                    loadBYOKProviders(),
+                ]);
+                if (window.refreshAllRouterModelSelects) {
+                    await window.refreshAllRouterModelSelects();
                 }
             } catch (error) {
-                if (notice) notice.textContent = error.message || 'Could not load frontier settings.';
+                if (notice) notice.textContent = error.message || 'Could not load Cloud Models settings.';
                 if (statusInput) statusInput.value = 'Status unavailable';
             }
         }
@@ -2812,13 +3224,108 @@
 
         const TRANSLATIONS = {
             en: {
+                nav_dashboard: "Dashboard",
                 nav_files: "File Manager",
                 nav_chat: "Chat",
+                nav_code: "Code Studio",
                 nav_hub: "App Hub",
+                nav_support: "Support",
+                nav_workflows: "Workflows",
+                nav_watchdog: "Watchdog",
                 nav_photos: "Photos",
+                nav_history: "History",
+                nav_add: "Add",
                 nav_settings: "Settings",
                 recent_chats: "Recent chats",
+                recent_projects: "Recent projects",
+                new_chat_label: "New chat",
                 logout: "Log out",
+                dash_title: "Dashboard",
+                dash_desc: "Overview of active agents, business workflows, system health, and approval checkpoints.",
+                btn_refresh: "🔄 Refresh",
+                dash_approval_title: "Human Approval Required",
+                dash_approval_desc: "Workflows are waiting for your approval before proceeding.",
+                dash_approval_btn: "Review Checkpoints →",
+                dash_metric_agents: "Active Agents",
+                dash_metric_agents_sub: "Approved enterprise agents ready",
+                dash_metric_workflows: "Business Workflows",
+                dash_metric_workflows_sub: "Multi-step autonomous pipelines",
+                dash_metric_approvals: "Pending Approvals",
+                dash_metric_approvals_sub: "Governance checkpoints",
+                dash_metric_runtime: "Local AI Runtime",
+                dash_metric_runtime_sub: "On-Device Inference",
+                dash_deployed_agents: "Deployed Agents",
+                dash_system_resources: "System Resources & Telemetry",
+                dash_ram_util: "RAM Utilization:",
+                dash_storage_usage: "Storage Usage:",
+                dash_recent_activity: "Recent System Activity",
+                chat_placeholder: "Send a message",
+                code_title: "Code Studio",
+                code_placeholder: "Ask a coding question, write code, run compilers, or debug an error…",
+                code_terminal: "Terminal",
+                code_chip_arch: "🏗️ Architecture Overview",
+                code_chip_debug: "🐛 Debug & Fix Errors",
+                code_chip_test: "🧪 Run Compilers & Tests",
+                code_chip_investigate: "🔍 Investigate & Fix Errors",
+                hub_title: "App Hub",
+                hub_desc: "Manage core apps, agents, skills, and plugins for this box.",
+                hub_import_pkg: "📦 Import App Package",
+                hub_create: "Create ▾",
+                hub_tab_agents: "Agents",
+                hub_tab_skills: "Skills",
+                hub_tab_plugins: "Plugins",
+                hub_tab_workflows: "Workflows",
+                hub_tab_apps: "Apps",
+                hub_tab_models: "Models",
+                hub_tab_runtime: "Runtime",
+                hub_installed_agents: "Installed Agents",
+                hub_installed_agents_sub: "Active agent runtime, user-created agents, and built-in profiles ready to chat (only one runtime service runs at a time).",
+                hub_installed_agents_empty: "No installed agents are currently active.",
+                hub_available_agents: "Available Agents",
+                hub_available_agents_sub: "Install a Docker or native agent runtime service (or enable a disabled profile) to chat.",
+                hub_available_agents_empty: "No additional catalog agents require installation.",
+                hub_app_agents: "App Agents",
+                hub_app_agents_sub: "Agents bundled with installed App Hub applications.",
+                hub_app_agents_empty: "No App Agents are installed yet.",
+                hub_installed_inference: "Installed Inference",
+                hub_installed_inference_sub: "Currently active local inference engine (only one inference service can run at a time).",
+                hub_installed_inference_empty: "No inference service is currently running. Install one from Available Inference below.",
+                hub_available_inference: "Available Inference",
+                hub_available_inference_sub: "Click Install to start a local inference service (automatically stops any active peer inference service).",
+                hub_available_inference_empty: "All catalog inference engines are currently running.",
+                hub_other_runtime: "Others",
+                hub_other_runtime_sub: "Core platform services, gateways, sandbox, tunnel, and optional agent Docker runtimes.",
+                hub_other_runtime_empty: "No other runtime services found.",
+                hub_btn_chat: "💬 Chat",
+                hub_btn_install: "📦 Install",
+                hub_btn_enable: "▶ Enable",
+                hub_btn_more: "More ▾",
+                cs_title: "Customer Support",
+                cs_desc: "AI website assistance agent, live human handoff, and conversation management.",
+                cs_settings_btn: "Settings",
+                cs_guide_btn: "Integration Guide",
+                wf_title: "Workflows & Automation",
+                wf_desc: "Orchestrate multi-step AI agents, sequential tasks, and human-in-the-loop approvals.",
+                wf_hub_btn: "⚡ App Hub Workflows",
+                wf_create_btn: "+ Create Workflow",
+                wf_history_heading: "Execution History & Approval Queue",
+                wf_col_id: "Execution ID",
+                wf_col_workflow: "Workflow",
+                wf_col_status: "Status",
+                wf_col_started: "Started",
+                wf_col_actions: "Actions",
+                wd_title: "Perfient Watchdog",
+                wd_desc: "Agent Governance, Runtime Protection, Vulnerability Assessment & Tamper-Evident Audit",
+                wd_emergency_stop: "🛑 EMERGENCY STOP",
+                wd_tab_overview: "Security Overview",
+                wd_tab_agents: "Agent Monitor",
+                wd_tab_findings: "Security Findings",
+                wd_tab_logs: "Audit Logs",
+                wd_tab_scanners: "Security Scanners & Frameworks",
+                wd_tab_policies: "Policies & Permissions",
+                photos_title: "Photos",
+                photos_subtitle: "Your photos and videos, stored in Perfient Box.",
+                photos_load_more: "Load more",
                 settings_title: "Settings",
                 settings_desc: "Appliance preferences, compute sharing, backup, device controls, and connection parameters.",
                 tab_device: "Device",
@@ -2828,7 +3335,7 @@
                 tab_backup: "Backup & Restore",
                 tab_network: "Network & Routing",
                 tab_internet: "Internet access",
-                tab_frontier: "Frontier models",
+                tab_frontier: "Cloud models",
                 tab_connection: "Connect apps",
                 tab_environment: "Environment",
                 users_list_title: "User Accounts",
@@ -2848,13 +3355,17 @@
                 net_connection: "Connection",
                 net_ip: "IP Address",
                 net_gateway: "Gateway",
-                        net_interface: "Interface",
+                net_interface: "Interface",
                 net_mac: "MAC Address",
                 net_ssid: "Wi-Fi SSID",
                 net_join_other: "Join other network…",
                 net_available: "Available Networks",
                 lang_title: "Language & Region",
                 lang_desc: "Select your preferred display language for the appliance.",
+                device_access_title: "Device Access",
+                device_access_desc: "Control remote cloud tunnel connectivity. When disabled, the tunnel is stopped and the box cannot be reached from outside its local network.",
+                device_access_toggle: "Remote Access",
+                device_access_configure_btn: "Configure Remote Server",
                 about_title: "About Perfient Box",
                 about_desc: "Hardware specs, sovereign firmware build, and update channels.",
                 btn_check_updates: "Check for updates",
@@ -2870,13 +3381,108 @@
                 lang_notice_prefix: "Language set to ",
             },
             de: {
+                nav_dashboard: "Dashboard",
                 nav_files: "Dateimanager",
                 nav_chat: "Chat",
+                nav_code: "Code-Studio",
                 nav_hub: "App Hub",
+                nav_support: "Support",
+                nav_workflows: "Workflows",
+                nav_watchdog: "Watchdog",
                 nav_photos: "Fotos",
+                nav_history: "Verlauf",
+                nav_add: "Hinzufügen",
                 nav_settings: "Einstellungen",
                 recent_chats: "Letzte Chats",
+                recent_projects: "Letzte Projekte",
+                new_chat_label: "Neuer Chat",
                 logout: "Abmelden",
+                dash_title: "Dashboard",
+                dash_desc: "Übersicht über aktive Agenten, Geschäftsworkflows, Systemzustand und Freigabepunkte.",
+                btn_refresh: "🔄 Aktualisieren",
+                dash_approval_title: "Freigabe erforderlich",
+                dash_approval_desc: "Workflows warten vor der Fortsetzung auf Ihre Genehmigung.",
+                dash_approval_btn: "Freigaben prüfen →",
+                dash_metric_agents: "Aktive Agenten",
+                dash_metric_agents_sub: "Freigegebene Agenten einsatzbereit",
+                dash_metric_workflows: "Geschäftsworkflows",
+                dash_metric_workflows_sub: "Mehrstufige autonome Pipelines",
+                dash_metric_approvals: "Ausstehende Freigaben",
+                dash_metric_approvals_sub: "Governance-Kontrollpunkte",
+                dash_metric_runtime: "Lokale KI-Laufzeit",
+                dash_metric_runtime_sub: "Lokale Inferenz auf dem Gerät",
+                dash_deployed_agents: "Bereitgestellte Agenten",
+                dash_system_resources: "Systemressourcen & Telemetrie",
+                dash_ram_util: "RAM-Auslastung:",
+                dash_storage_usage: "Speichernutzung:",
+                dash_recent_activity: "Letzte Systemaktivität",
+                chat_placeholder: "Nachricht senden",
+                code_title: "Code-Studio",
+                code_placeholder: "Programmierfrage stellen, Code schreiben, Compiler ausführen oder Fehler beheben…",
+                code_terminal: "Terminal",
+                code_chip_arch: "🏗️ Architekturübersicht",
+                code_chip_debug: "🐛 Fehler analysieren & beheben",
+                code_chip_test: "🧪 Compiler & Tests ausführen",
+                code_chip_investigate: "🔍 Code prüfen & Fehler beheben",
+                hub_title: "App Hub",
+                hub_desc: "Kern-Apps, Agenten, Skills und Plugins für diese Box verwalten.",
+                hub_import_pkg: "📦 App-Paket importieren",
+                hub_create: "Erstellen ▾",
+                hub_tab_agents: "Agenten",
+                hub_tab_skills: "Skills",
+                hub_tab_plugins: "Plugins",
+                hub_tab_workflows: "Workflows",
+                hub_tab_apps: "Apps",
+                hub_tab_models: "Modelle",
+                hub_tab_runtime: "Laufzeit",
+                hub_installed_agents: "Installierte Agenten",
+                hub_installed_agents_sub: "Aktive Agenten-Laufzeit, benutzerdefinierte Agenten und integrierte Profile (es läuft jeweils nur ein Laufzeit-Dienst).",
+                hub_installed_agents_empty: "Derzeit sind keine installierten Agenten aktiv.",
+                hub_available_agents: "Verfügbare Agenten",
+                hub_available_agents_sub: "Docker- oder nativen Agentendienst installieren (oder deaktiviertes Profil aktivieren), um zu chatten.",
+                hub_available_agents_empty: "Keine weiteren Katalog-Agenten zur Installation verfügbar.",
+                hub_app_agents: "App-Agenten",
+                hub_app_agents_sub: "Agenten, die mit installierten App-Hub-Anwendungen gebündelt sind.",
+                hub_app_agents_empty: "Noch keine App-Agenten installiert.",
+                hub_installed_inference: "Installierte Inferenz",
+                hub_installed_inference_sub: "Derzeit aktive lokale Inferenz-Engine (es kann jeweils nur ein Inferenz-Dienst laufen).",
+                hub_installed_inference_empty: "Derzeit läuft kein Inferenz-Dienst. Installieren Sie einen unten unter Verfügbare Inferenz.",
+                hub_available_inference: "Verfügbare Inferenz",
+                hub_available_inference_sub: "Klicken Sie auf Installieren, um eine lokale Inferenz-Engine zu starten (stoppt automatisch andere Inferenz-Dienste).",
+                hub_available_inference_empty: "Alle Katalog-Inferenz-Engines laufen bereits.",
+                hub_other_runtime: "Sonstige",
+                hub_other_runtime_sub: "Plattform-Kerndienste, Gateways, Sandbox, Tunnel und optionale Agenten-Docker-Laufzeiten.",
+                hub_other_runtime_empty: "Keine weiteren Laufzeit-Dienste gefunden.",
+                hub_btn_chat: "💬 Chatten",
+                hub_btn_install: "📦 Installieren",
+                hub_btn_enable: "▶ Aktivieren",
+                hub_btn_more: "Mehr ▾",
+                cs_title: "Kundensupport",
+                cs_desc: "KI-Website-Support-Agent, Live-Übergabe an Menschen und Gesprächsverwaltung.",
+                cs_settings_btn: "Einstellungen",
+                cs_guide_btn: "Integrationsanleitung",
+                wf_title: "Workflows & Automatisierung",
+                wf_desc: "Mehrstufige KI-Agenten, sequenzielle Aufgaben und Freigabeprozesse orchestrieren.",
+                wf_hub_btn: "⚡ App Hub Workflows",
+                wf_create_btn: "+ Workflow erstellen",
+                wf_history_heading: "Ausführungsverlauf & Freigabe-Warteschlange",
+                wf_col_id: "Ausführungs-ID",
+                wf_col_workflow: "Workflow",
+                wf_col_status: "Status",
+                wf_col_started: "Gestartet",
+                wf_col_actions: "Aktionen",
+                wd_title: "Perfient Watchdog",
+                wd_desc: "Agenten-Governance, Laufzeitschutz, Schwachstellenanalyse & manipulationssicheres Audit",
+                wd_emergency_stop: "🛑 NOT-STOPP",
+                wd_tab_overview: "Sicherheitsübersicht",
+                wd_tab_agents: "Agenten-Monitor",
+                wd_tab_findings: "Sicherheitsfunde",
+                wd_tab_logs: "Audit-Protokolle",
+                wd_tab_scanners: "Sicherheitsscanner & Frameworks",
+                wd_tab_policies: "Richtlinien & Berechtigungen",
+                photos_title: "Fotos",
+                photos_subtitle: "Ihre Fotos und Videos auf der Perfient Box.",
+                photos_load_more: "Mehr laden",
                 settings_title: "Einstellungen",
                 settings_desc: "Geräteeinstellungen, Rechenleistung teilen, Datensicherung und Verbindungsparameter.",
                 tab_device: "Gerät",
@@ -2886,7 +3492,7 @@
                 tab_backup: "Sichern & Wiederherstellen",
                 tab_network: "Netzwerk & Routing",
                 tab_internet: "Internetzugang",
-                tab_frontier: "Frontier-Modelle",
+                tab_frontier: "Cloud-Modelle",
                 tab_connection: "Apps verbinden",
                 tab_environment: "Umgebung",
                 users_list_title: "Benutzerkonten",
@@ -2913,6 +3519,10 @@
                 net_available: "Verfügbare Netzwerke",
                 lang_title: "Sprache & Region",
                 lang_desc: "Wählen Sie Ihre bevorzugte Anzeigesprache für das Gerät.",
+                device_access_title: "Gerätezugriff",
+                device_access_desc: "Steuern Sie die Remote-Cloud-Tunnel-Verbindung. Wenn deaktiviert, ist die Box nur im lokalen Netzwerk erreichbar.",
+                device_access_toggle: "Fernzugriff",
+                device_access_configure_btn: "Remote-Server konfigurieren",
                 about_title: "Über Perfient Box",
                 about_desc: "Hardware-Spezifikationen, souveräne Firmware und Update-Kanäle.",
                 btn_check_updates: "Nach Updates suchen",
@@ -2928,13 +3538,63 @@
                 lang_notice_prefix: "Sprache eingestellt auf ",
             },
             fr: {
+                nav_dashboard: "Tableau de bord",
                 nav_files: "Fichiers",
                 nav_chat: "Chat",
+                nav_code: "Code Studio",
                 nav_hub: "App Hub",
+                nav_support: "Support",
+                nav_workflows: "Workflows",
+                nav_watchdog: "Watchdog",
                 nav_photos: "Photos",
+                nav_history: "Historique",
+                nav_add: "Ajouter",
                 nav_settings: "Paramètres",
                 recent_chats: "Discussions récentes",
+                recent_projects: "Projets récents",
                 logout: "Déconnexion",
+                dash_title: "Tableau de bord",
+                dash_desc: "Vue d'ensemble des agents actifs, workflows, état du système et validations.",
+                btn_refresh: "🔄 Actualiser",
+                dash_metric_agents: "Agents actifs",
+                dash_metric_workflows: "Workflows métier",
+                dash_metric_approvals: "Validations en attente",
+                dash_metric_runtime: "Moteur IA local",
+                dash_deployed_agents: "Agents déployés",
+                dash_system_resources: "Ressources système & Télémétrie",
+                dash_recent_activity: "Activité système récente",
+                chat_placeholder: "Envoyer un message",
+                code_title: "Code Studio",
+                code_placeholder: "Posez une question de code, écrivez du code ou déboguez une erreur…",
+                code_terminal: "Terminal",
+                hub_title: "App Hub",
+                hub_desc: "Gérer les applications, agents, compétences et plugins de cette box.",
+                hub_import_pkg: "📦 Importer un paquet",
+                hub_create: "Créer ▾",
+                hub_tab_agents: "Agents",
+                hub_tab_skills: "Compétences",
+                hub_tab_plugins: "Plugins",
+                hub_tab_workflows: "Workflows",
+                hub_tab_apps: "Apps",
+                hub_tab_models: "Modèles",
+                hub_tab_runtime: "Exécution",
+                hub_installed_agents: "Agents installés",
+                hub_available_agents: "Agents disponibles",
+                hub_app_agents: "Agents d'application",
+                hub_installed_inference: "Inférence installée",
+                hub_available_inference: "Inférence disponible",
+                hub_other_runtime: "Autres",
+                hub_btn_chat: "💬 Discuter",
+                hub_btn_install: "📦 Installer",
+                hub_btn_enable: "▶ Activer",
+                hub_btn_more: "Plus ▾",
+                cs_title: "Support client",
+                cs_settings_btn: "Paramètres",
+                cs_guide_btn: "Guide d'intégration",
+                wf_title: "Workflows & Automatisation",
+                wf_create_btn: "+ Créer un workflow",
+                wd_title: "Perfient Watchdog",
+                wd_emergency_stop: "🛑 ARRÊT D'URGENCE",
                 settings_title: "Paramètres",
                 settings_desc: "Préférences de l'appareil, partage de calcul, sauvegarde et paramètres de connexion.",
                 tab_device: "Appareil",
@@ -2944,7 +3604,7 @@
                 tab_backup: "Sauvegarde & Restauration",
                 tab_network: "Réseau & Routage",
                 tab_internet: "Accès Internet",
-                tab_frontier: "Modèles Frontier",
+                tab_frontier: "Modèles Cloud",
                 tab_connection: "Connecter des apps",
                 tab_environment: "Environnement",
                 users_list_title: "Comptes d'utilisateurs",
@@ -2971,6 +3631,9 @@
                 net_available: "Réseaux disponibles",
                 lang_title: "Langue & Région",
                 lang_desc: "Sélectionnez votre langue d'affichage pour l'appareil.",
+                device_access_title: "Accès à l'appareil",
+                device_access_toggle: "Accès à distance",
+                device_access_configure_btn: "Configurer le serveur distant",
                 about_title: "À propos de Perfient Box",
                 about_desc: "Caractéristiques matérielles, version du micrologiciel souverain et canaux de mise à jour.",
                 btn_check_updates: "Vérifier les mises à jour",
@@ -2986,13 +3649,51 @@
                 lang_notice_prefix: "Langue définie sur ",
             },
             es: {
+                nav_dashboard: "Panel",
                 nav_files: "Archivos",
                 nav_chat: "Chat",
+                nav_code: "Code Studio",
                 nav_hub: "App Hub",
+                nav_support: "Soporte",
+                nav_workflows: "Flujos",
+                nav_watchdog: "Watchdog",
                 nav_photos: "Fotos",
+                nav_history: "Historial",
+                nav_add: "Agregar",
                 nav_settings: "Configuración",
                 recent_chats: "Chats recientes",
+                recent_projects: "Proyectos recientes",
                 logout: "Cerrar sesión",
+                dash_title: "Panel",
+                btn_refresh: "🔄 Actualizar",
+                dash_metric_agents: "Agentes activos",
+                dash_metric_workflows: "Flujos de negocio",
+                dash_metric_approvals: "Aprobaciones pendientes",
+                dash_metric_runtime: "IA local",
+                chat_placeholder: "Enviar un mensaje",
+                code_title: "Code Studio",
+                code_placeholder: "Haz una pregunta de código, escribe o depura un error…",
+                hub_title: "App Hub",
+                hub_tab_agents: "Agentes",
+                hub_tab_skills: "Habilidades",
+                hub_tab_plugins: "Plugins",
+                hub_tab_workflows: "Flujos",
+                hub_tab_apps: "Apps",
+                hub_tab_models: "Modelos",
+                hub_tab_runtime: "Ejecución",
+                hub_installed_agents: "Agentes instalados",
+                hub_available_agents: "Agentes disponibles",
+                hub_app_agents: "Agentes de apps",
+                hub_installed_inference: "Inferencia instalada",
+                hub_available_inference: "Inferencia disponible",
+                hub_other_runtime: "Otros",
+                hub_btn_chat: "💬 Chatear",
+                hub_btn_install: "📦 Instalar",
+                hub_btn_enable: "▶ Habilitar",
+                hub_btn_more: "Más ▾",
+                cs_title: "Soporte al cliente",
+                wf_title: "Flujos y automatización",
+                wd_title: "Perfient Watchdog",
                 settings_title: "Configuración",
                 settings_desc: "Preferencias del dispositivo, compartir cómputo, copias de seguridad y parámetros de conexión.",
                 tab_device: "Dispositivo",
@@ -3002,7 +3703,7 @@
                 tab_backup: "Copia y restauración",
                 tab_network: "Red y Enrutamiento",
                 tab_internet: "Acceso a internet",
-                tab_frontier: "Modelos Frontier",
+                tab_frontier: "Modelos en la nube",
                 tab_connection: "Conectar apps",
                 tab_environment: "Entorno",
                 users_list_title: "Cuentas de usuario",
@@ -3029,6 +3730,9 @@
                 net_available: "Redes disponibles",
                 lang_title: "Idioma y región",
                 lang_desc: "Seleccione el idioma de visualización del dispositivo.",
+                device_access_title: "Acceso al dispositivo",
+                device_access_toggle: "Acceso remoto",
+                device_access_configure_btn: "Configurar servidor remoto",
                 about_title: "Acerca de Perfient Box",
                 about_desc: "Especificaciones de hardware, firmware soberano y canales de actualización.",
                 btn_check_updates: "Buscar actualizaciones",
@@ -3044,13 +3748,46 @@
                 lang_notice_prefix: "Idioma configurado en ",
             },
             it: {
+                nav_dashboard: "Dashboard",
                 nav_files: "Gestione file",
                 nav_chat: "Chat",
+                nav_code: "Code Studio",
                 nav_hub: "App Hub",
+                nav_support: "Supporto",
+                nav_workflows: "Flussi",
+                nav_watchdog: "Watchdog",
                 nav_photos: "Foto",
+                nav_history: "Cronologia",
+                nav_add: "Aggiungi",
                 nav_settings: "Impostazioni",
                 recent_chats: "Chat recenti",
+                recent_projects: "Progetti recenti",
                 logout: "Disconnetti",
+                dash_title: "Dashboard",
+                btn_refresh: "🔄 Aggiorna",
+                chat_placeholder: "Invia un messaggio",
+                code_title: "Code Studio",
+                hub_title: "App Hub",
+                hub_tab_agents: "Agenti",
+                hub_tab_skills: "Competenze",
+                hub_tab_plugins: "Plugin",
+                hub_tab_workflows: "Flussi",
+                hub_tab_apps: "App",
+                hub_tab_models: "Modelli",
+                hub_tab_runtime: "Runtime",
+                hub_installed_agents: "Agenti installati",
+                hub_available_agents: "Agenti disponibili",
+                hub_app_agents: "Agenti app",
+                hub_installed_inference: "Inferenza installata",
+                hub_available_inference: "Inferenza disponibile",
+                hub_other_runtime: "Altri",
+                hub_btn_chat: "💬 Chat",
+                hub_btn_install: "📦 Installa",
+                hub_btn_enable: "▶ Abilita",
+                hub_btn_more: "Altro ▾",
+                cs_title: "Supporto clienti",
+                wf_title: "Flussi e automazione",
+                wd_title: "Perfient Watchdog",
                 settings_title: "Impostazioni",
                 settings_desc: "Preferenze dispositivo, condivisione calcolo, backup e parametri di connessione.",
                 tab_device: "Dispositivo",
@@ -3060,7 +3797,7 @@
                 tab_backup: "Backup e ripristino",
                 tab_network: "Rete e Routing",
                 tab_internet: "Accesso a Internet",
-                tab_frontier: "Modelli Frontier",
+                tab_frontier: "Modelli Cloud",
                 tab_connection: "Connetti app",
                 tab_environment: "Ambiente",
                 users_list_title: "Account utente",
@@ -3087,6 +3824,9 @@
                 net_available: "Reti disponibili",
                 lang_title: "Lingua e regione",
                 lang_desc: "Seleziona la lingua di visualizzazione del dispositivo.",
+                device_access_title: "Accesso dispositivo",
+                device_access_toggle: "Accesso remoto",
+                device_access_configure_btn: "Configura server remoto",
                 about_title: "Informazioni su Perfient Box",
                 about_desc: "Specifiche hardware, firmware sovrano e canali di aggiornamento.",
                 btn_check_updates: "Controlla aggiornamenti",
@@ -3102,13 +3842,46 @@
                 lang_notice_prefix: "Lingua impostata su ",
             },
             nl: {
+                nav_dashboard: "Dashboard",
                 nav_files: "Bestandsbeheer",
                 nav_chat: "Chat",
+                nav_code: "Code Studio",
                 nav_hub: "App Hub",
+                nav_support: "Ondersteuning",
+                nav_workflows: "Workflows",
+                nav_watchdog: "Watchdog",
                 nav_photos: "Foto's",
+                nav_history: "Geschiedenis",
+                nav_add: "Toevoegen",
                 nav_settings: "Instellingen",
                 recent_chats: "Recente chats",
+                recent_projects: "Recente projecten",
                 logout: "Uitloggen",
+                dash_title: "Dashboard",
+                btn_refresh: "🔄 Vernieuwen",
+                chat_placeholder: "Stuur een bericht",
+                code_title: "Code Studio",
+                hub_title: "App Hub",
+                hub_tab_agents: "Agents",
+                hub_tab_skills: "Vaardigheden",
+                hub_tab_plugins: "Plugins",
+                hub_tab_workflows: "Workflows",
+                hub_tab_apps: "Apps",
+                hub_tab_models: "Modellen",
+                hub_tab_runtime: "Runtime",
+                hub_installed_agents: "Geïnstalleerde agents",
+                hub_available_agents: "Beschikbare agents",
+                hub_app_agents: "App-agents",
+                hub_installed_inference: "Geïnstalleerde inferentie",
+                hub_available_inference: "Beschikbare inferentie",
+                hub_other_runtime: "Overige",
+                hub_btn_chat: "💬 Chatten",
+                hub_btn_install: "📦 Installeren",
+                hub_btn_enable: "▶ Inschakelen",
+                hub_btn_more: "Meer ▾",
+                cs_title: "Klantenservice",
+                wf_title: "Workflows & Automatisering",
+                wd_title: "Perfient Watchdog",
                 settings_title: "Instellingen",
                 settings_desc: "Apparaatvoorkeuren, rekenkracht delen, back-up en verbindingsparameters.",
                 tab_device: "Apparaat",
@@ -3118,7 +3891,7 @@
                 tab_backup: "Back-up & Herstel",
                 tab_network: "Netwerk & Routering",
                 tab_internet: "Internettoegang",
-                tab_frontier: "Frontier-modellen",
+                tab_frontier: "Cloudmodellen",
                 tab_connection: "Apps verbinden",
                 tab_environment: "Omgeving",
                 users_list_title: "Gebruikersaccounts",
@@ -3145,6 +3918,9 @@
                 net_available: "Beschikbare netwerken",
                 lang_title: "Taal & Regio",
                 lang_desc: "Selecteer uw voorkeurstaal voor het apparaat.",
+                device_access_title: "Apparaattoegang",
+                device_access_toggle: "Externe toegang",
+                device_access_configure_btn: "Externe server configureren",
                 about_title: "Over Perfient Box",
                 about_desc: "Hardwarespecificaties, soevereine firmware en updatekanalen.",
                 btn_check_updates: "Controleren op updates",
@@ -3161,100 +3937,229 @@
             }
         };
 
+        window.getCurrentLanguage = () => {
+            const lang = (localStorage.getItem('perfient_language') || document.documentElement.lang || 'en').toLowerCase();
+            return TRANSLATIONS[lang] ? lang : 'en';
+        };
+        window.t = (key, fallback = '') => {
+            const lang = window.getCurrentLanguage();
+            return (TRANSLATIONS[lang] && TRANSLATIONS[lang][key]) || (TRANSLATIONS.en && TRANSLATIONS.en[key]) || fallback || key;
+        };
+
         function applyLanguage(lang) {
-            const t = TRANSLATIONS[lang] || TRANSLATIONS.en;
-            document.documentElement.lang = lang;
-            localStorage.setItem('perfient_language', lang);
+            const code = TRANSLATIONS[lang] ? lang : 'en';
+            const t = TRANSLATIONS[code] || TRANSLATIONS.en;
+            const lookup = (key) => t[key] || TRANSLATIONS.en[key] || '';
+            document.documentElement.lang = code;
+            localStorage.setItem('perfient_language', code);
 
             const setText = (selector, text) => {
+                if (!text) return;
                 const el = typeof selector === 'string' ? document.querySelector(selector) : selector;
-                if (el && text) el.textContent = text;
+                if (el) el.textContent = text;
+            };
+            const setAttr = (selector, attr, value) => {
+                if (!value) return;
+                const el = typeof selector === 'string' ? document.querySelector(selector) : selector;
+                if (el) el.setAttribute(attr, value);
             };
 
-            // Sidebar labels
-            setText('#file-manager-btn .nav-label', t.nav_files);
-            setText('#chat-btn .nav-label', t.nav_chat);
-            setText('#app-hub-btn .nav-label', t.nav_hub);
-            setText('#photos-btn .nav-label', t.nav_photos);
-            setText('#settings-btn .nav-label', t.nav_settings);
-            setText('.history-heading > span', t.recent_chats);
-            setText('.logout-label', t.logout);
+            // Full Sidebar labels & tooltips
+            setText('#dashboard-btn .nav-label', lookup('nav_dashboard'));
+            setText('#file-manager-btn .nav-label', lookup('nav_files'));
+            setText('#chat-btn .nav-label', lookup('nav_chat'));
+            setText('#code-studio-btn .nav-label', lookup('nav_code'));
+            setText('#app-hub-btn .nav-label', lookup('nav_hub'));
+            setText('#customer-support-btn .nav-label', lookup('nav_support'));
+            setText('#workflows-btn .nav-label', lookup('nav_workflows'));
+            setText('#watchdog-btn .nav-label', lookup('nav_watchdog'));
+            setText('#photos-btn .nav-label', lookup('nav_photos'));
+            setText('#history-toggle .nav-label', lookup('nav_history'));
+            setText('#add-doc-btn .nav-label', lookup('nav_add'));
+            setText('#settings-btn .nav-label', lookup('nav_settings'));
+            setText('#chat-history-container .history-heading > span', lookup('recent_chats'));
+            setText('#code-projects-container .history-heading > span', lookup('recent_projects'));
+            setAttr('#new-chat-btn', 'title', lookup('new_chat_label'));
+            setAttr('#new-chat-btn', 'aria-label', lookup('new_chat_label'));
+            setText('.logout-label', lookup('logout'));
+
+            // Dashboard view
+            setText('#dashboard-view header h1', lookup('dash_title'));
+            setText('#dashboard-view header p', lookup('dash_desc'));
+            setText('#dash-refresh-btn', lookup('btn_refresh'));
+            setText('#dash-approvals-banner strong', lookup('dash_approval_title'));
+            setText('#dash-approvals-count-badge', lookup('dash_approval_desc'));
+            setText('#dash-approvals-review-btn', lookup('dash_approval_btn'));
+            const metricTitles = document.querySelectorAll('#dashboard-view .dash-metric-title');
+            const metricSubs = document.querySelectorAll('#dashboard-view .dash-metric-sub');
+            if (metricTitles.length >= 4) {
+                setText(metricTitles[0], lookup('dash_metric_agents'));
+                setText(metricTitles[1], lookup('dash_metric_workflows'));
+                setText(metricTitles[2], lookup('dash_metric_approvals'));
+                setText(metricTitles[3], lookup('dash_metric_runtime'));
+            }
+            if (metricSubs.length >= 3) {
+                setText(metricSubs[0], lookup('dash_metric_agents_sub'));
+                setText(metricSubs[1], lookup('dash_metric_workflows_sub'));
+                setText(metricSubs[2], lookup('dash_metric_approvals_sub'));
+            }
+            setText('#dash-ai-provider-label', lookup('dash_metric_runtime_sub'));
+            const dashHeadings = document.querySelectorAll('#dashboard-view .dash-panel-heading');
+            if (dashHeadings.length >= 3) {
+                setText(dashHeadings[0], lookup('dash_deployed_agents'));
+                setText(dashHeadings[1], lookup('dash_system_resources'));
+                setText(dashHeadings[2], lookup('dash_recent_activity'));
+            }
+
+            // Chat & Code Studio views
+            setAttr('#chat-input', 'placeholder', lookup('chat_placeholder'));
+            setText('#code-welcome h2', lookup('code_title'));
+            setAttr('#code-input', 'placeholder', lookup('code_placeholder'));
+            setText('#code-terminal-btn-label', lookup('code_terminal'));
+            const codeChips = document.querySelectorAll('#code-welcome .code-quick-chip');
+            if (codeChips.length >= 4) {
+                setText(codeChips[0], lookup('code_chip_arch'));
+                setText(codeChips[1], lookup('code_chip_debug'));
+                setText(codeChips[2], lookup('code_chip_test'));
+                setText(codeChips[3], lookup('code_chip_investigate'));
+            }
+
+            // App Hub view & tabs
+            setText('#app-hub-view .app-hub-heading h1', lookup('hub_title'));
+            setText('#app-hub-view .app-hub-heading p', lookup('hub_desc'));
+            setText('#hub-import-package-btn span', lookup('hub_import_pkg'));
+            setText('#hub-tab-agents', lookup('hub_tab_agents'));
+            setText('#hub-tab-skills', lookup('hub_tab_skills'));
+            setText('#hub-tab-plugins', lookup('hub_tab_plugins'));
+            setText('#hub-tab-workflows', lookup('hub_tab_workflows'));
+            setText('#hub-tab-apps', lookup('hub_tab_apps'));
+            setText('#hub-tab-models', lookup('hub_tab_models'));
+            setText('#hub-tab-runtime', lookup('hub_tab_runtime'));
+
+            // Customer Support view
+            setText('#customer-support-view header h1', lookup('cs_title'));
+            setText('#customer-support-view header p', lookup('cs_desc'));
+            const csSetSpans = document.querySelectorAll('#cs-workspace-settings-btn span');
+            if (csSetSpans.length >= 2) setText(csSetSpans[1], lookup('cs_settings_btn'));
+            const csGuideSpans = document.querySelectorAll('#cs-workspace-guide-btn span');
+            if (csGuideSpans.length >= 2) setText(csGuideSpans[1], lookup('cs_guide_btn'));
+
+            // Workflows view
+            setText('#workflows-view header h1', lookup('wf_title'));
+            setText('#workflows-view header p', lookup('wf_desc'));
+            setText('#workflows-refresh-btn', lookup('btn_refresh'));
+            setText('#workflows-create-btn', lookup('wf_create_btn'));
+            setText('#workflows-view h3', lookup('wf_history_heading'));
+            const wfHeaders = document.querySelectorAll('#workflows-view thead th');
+            if (wfHeaders.length >= 5) {
+                setText(wfHeaders[0], lookup('wf_col_id'));
+                setText(wfHeaders[1], lookup('wf_col_workflow'));
+                setText(wfHeaders[2], lookup('wf_col_status'));
+                setText(wfHeaders[3], lookup('wf_col_started'));
+                setText(wfHeaders[4], lookup('wf_col_actions'));
+            }
+
+            // Watchdog view
+            setText('#watchdog-view .watchdog-header h1', lookup('wd_title'));
+            setText('#watchdog-view .watchdog-header p', lookup('wd_desc'));
+            setText('#watchdog-emergency-stop-btn', lookup('wd_emergency_stop'));
+            setText('#watchdog-view .watchdog-tab-btn[data-tab="overview"]', lookup('wd_tab_overview'));
+            setText('#watchdog-view .watchdog-tab-btn[data-tab="agents"]', lookup('wd_tab_agents'));
+            setText('#watchdog-view .watchdog-tab-btn[data-tab="findings"]', lookup('wd_tab_findings'));
+            setText('#watchdog-view .watchdog-tab-btn[data-tab="logs"]', lookup('wd_tab_logs'));
+            setText('#watchdog-view .watchdog-tab-btn[data-tab="scanners"]', lookup('wd_tab_scanners'));
+            setText('#watchdog-view .watchdog-tab-btn[data-tab="policies"]', lookup('wd_tab_policies'));
+
+            // Photos view
+            setText('#photos-view h1', lookup('photos_title'));
+            setText('#photos-count', lookup('photos_subtitle'));
+            setText('#photos-load-more', lookup('photos_load_more'));
 
             // Settings Header & Tabs
-            setText('.settings-heading h1', t.settings_title);
-            setText('.settings-heading p', t.settings_desc);
-            setText('#settings-device-tab', t.tab_device);
-            setText('#settings-users-tab', t.tab_users);
-            setText('#settings-general-tab', t.tab_general);
-            setText('#settings-compute-tab', t.tab_compute);
-            setText('#settings-backup-tab', t.tab_backup);
-            setText('#settings-network-tab', t.tab_network);
-            setText('#settings-internet-tab', t.tab_internet);
-            setText('#settings-frontier-tab', t.tab_frontier);
-            setText('#settings-connection-tab', t.tab_connection);
-            setText('#settings-environment-tab', t.tab_environment);
+            setText('.settings-heading h1', lookup('settings_title'));
+            setText('.settings-heading p', lookup('settings_desc'));
+            setText('#settings-device-tab', lookup('tab_device'));
+            setText('#settings-users-tab', lookup('tab_users'));
+            setText('#settings-general-tab', lookup('tab_general'));
+            setText('#settings-compute-tab', lookup('tab_compute'));
+            setText('#settings-backup-tab', lookup('tab_backup'));
+            setText('#settings-network-tab', lookup('tab_network'));
+            setText('#settings-internet-tab', lookup('tab_internet'));
+            setText('#settings-frontier-tab', lookup('tab_frontier'));
+            setText('#settings-connection-tab', lookup('tab_connection'));
+            setText('#settings-environment-tab', lookup('tab_environment'));
 
             // Users Cards
-            setText('#users-list-title', t.users_list_title);
-            setText('#users-list-desc', t.users_list_desc);
-            setText('#users-refresh-btn', t.btn_refresh_users);
-            setText('#users-add-title', t.users_add_title);
-            setText('#users-add-desc', t.users_add_desc);
-            setText('#users-create-btn', t.btn_create_user);
+            setText('#users-list-title', lookup('users_list_title'));
+            setText('#users-list-desc', lookup('users_list_desc'));
+            setText('#users-refresh-btn', lookup('btn_refresh_users'));
+            setText('#users-add-title', lookup('users_add_title'));
+            setText('#users-add-desc', lookup('users_add_desc'));
+            setText('#users-create-btn', lookup('btn_create_user'));
 
             // Device Cards
-            setText('#device-power-title', t.power_title);
-            setText('#device-power-desc', t.power_desc);
-            setText('#device-restart-btn span', t.btn_restart);
-            setText('#device-poweroff-btn span', t.btn_poweroff);
+            setText('#device-power-title', lookup('power_title'));
+            setText('#device-power-desc', lookup('power_desc'));
+            setText('#device-restart-btn span', lookup('btn_restart'));
+            setText('#device-poweroff-btn span', lookup('btn_poweroff'));
 
-            setText('#device-net-title', t.net_title);
-            setText('#device-net-desc', t.net_desc);
-            setText('#device-wifi-scan-btn', t.btn_scan_wifi);
-            setText('#device-wifi-reset-btn', t.btn_reset_wifi || 'Reset Wi-Fi');
-            setText('.net-lbl-conn', t.net_connection);
-            setText('.net-lbl-ssid', t.net_ssid);
-            setText('#device-wifi-manual-btn', t.net_join_other);
-            setText('.net-lbl-ip', t.net_ip);
-            setText('.net-lbl-gw', t.net_gateway);
-            setText('.net-lbl-iface', t.net_interface);
-            setText('.net-lbl-mac', t.net_mac);
-            setText('.net-lbl-ip', t.net_ip);
-            setText('.net-lbl-gw', t.net_gateway);
-            setText('.net-lbl-iface', t.net_interface);
-            setText('.net-lbl-mac', t.net_mac);
-            setText('#device-wifi-heading', t.net_available);
+            setText('#device-net-title', lookup('net_title'));
+            setText('#device-net-desc', lookup('net_desc'));
+            setText('#device-wifi-scan-btn', lookup('btn_scan_wifi'));
+            setText('#device-wifi-reset-btn', lookup('btn_reset_wifi'));
+            document.querySelectorAll('.net-lbl-conn').forEach(el => setText(el, lookup('net_connection')));
+            document.querySelectorAll('.net-lbl-ssid').forEach(el => setText(el, lookup('net_ssid')));
+            setText('#device-wifi-manual-btn', lookup('net_join_other'));
+            document.querySelectorAll('.net-lbl-ip').forEach(el => setText(el, lookup('net_ip')));
+            document.querySelectorAll('.net-lbl-gw').forEach(el => setText(el, lookup('net_gateway')));
+            document.querySelectorAll('.net-lbl-iface').forEach(el => setText(el, lookup('net_interface')));
+            document.querySelectorAll('.net-lbl-mac').forEach(el => setText(el, lookup('net_mac')));
+            setText('#device-wifi-heading', lookup('net_available'));
 
-            setText('#device-lang-title', t.lang_title);
-            setText('#device-lang-desc', t.lang_desc);
+            setText('#device-lang-title', lookup('lang_title'));
+            setText('#device-lang-desc', lookup('lang_desc'));
+            setText('#device-access-title', lookup('device_access_title'));
+            setText('#device-access-desc', lookup('device_access_desc'));
+            setText('#device-access-toggle-label', lookup('device_access_toggle'));
+            setText('#device-access-configure-btn', lookup('device_access_configure_btn'));
 
-            setText('#device-about-title', t.about_title);
-            setText('#device-about-desc', t.about_desc);
-            setText('#device-check-updates-btn', t.btn_check_updates);
+            setText('#device-about-title', lookup('about_title'));
+            setText('#device-about-desc', lookup('about_desc'));
+            setText('#device-check-updates-btn', lookup('btn_check_updates'));
 
             // About Item Spans
             const aboutSpans = document.querySelectorAll('.device-about-item span');
             if (aboutSpans.length >= 8) {
-                setText(aboutSpans[0], t.about_model);
-                setText(aboutSpans[1], t.about_os);
-                setText(aboutSpans[2], t.about_kernel);
-                setText(aboutSpans[3], t.about_cpu);
-                setText(aboutSpans[4], t.about_ram);
-                setText(aboutSpans[5], t.about_storage);
-                setText(aboutSpans[6], t.about_uptime);
-                setText(aboutSpans[7], t.about_nodeid);
+                setText(aboutSpans[0], lookup('about_model'));
+                setText(aboutSpans[1], lookup('about_os'));
+                setText(aboutSpans[2], lookup('about_kernel'));
+                setText(aboutSpans[3], lookup('about_cpu'));
+                setText(aboutSpans[4], lookup('about_ram'));
+                setText(aboutSpans[5], lookup('about_storage'));
+                setText(aboutSpans[6], lookup('about_uptime'));
+                setText(aboutSpans[7], lookup('about_nodeid'));
             }
 
-            setText('#save-settings', t.btn_save_settings);
+            setText('#save-settings', lookup('btn_save_settings'));
+
+            // Generic data-i18n hooks
+            document.querySelectorAll('[data-i18n]').forEach(el => {
+                const key = el.getAttribute('data-i18n');
+                if (key) setText(el, lookup(key));
+            });
+            document.querySelectorAll('[data-i18n-placeholder]').forEach(el => {
+                const key = el.getAttribute('data-i18n-placeholder');
+                if (key) setAttr(el, 'placeholder', lookup(key));
+            });
 
             const langSelect = document.getElementById('device-language-select');
-            if (langSelect && langSelect.value !== lang) {
-                langSelect.value = lang;
+            if (langSelect && langSelect.value !== code) {
+                langSelect.value = code;
             }
         }
         window.applyLanguage = applyLanguage;
 
-        // Auto-apply saved language immediately
+        // Auto-apply saved language immediately, then sync persisted box_language from backend
         const savedLang = localStorage.getItem('perfient_language');
         if (savedLang) {
             applyLanguage(savedLang);
@@ -3273,8 +4178,19 @@
             } catch (_) {}
         }
 
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', () => { loadDeviceLanguage(); }, { once: true });
+        } else {
+            loadDeviceLanguage();
+        }
+
         async function saveDeviceLanguage(newLang) {
             applyLanguage(newLang);
+            if (typeof window.refreshAgentsAndRuntime === 'function') {
+                window.refreshAgentsAndRuntime().catch(() => {});
+            } else if (typeof window.renderAppHubRuntime === 'function') {
+                window.renderAppHubRuntime().catch(() => {});
+            }
             const langNotice = document.getElementById('device-language-notice');
             const t = TRANSLATIONS[newLang] || TRANSLATIONS.en;
             if (langNotice) langNotice.textContent = (t.lang_notice_prefix || 'Language set to ') + newLang.toUpperCase() + '.';
@@ -3830,12 +4746,7 @@
             const connRev = document.getElementById('connection-reveal-key');
             if (connRev) connRev.textContent = 'Reveal';
 
-            const frontierKeyInput = document.getElementById('frontier-api-key');
-            if (frontierKeyInput) {
-                frontierKeyInput.type = 'password';
-            }
-            const frontierRevealBtn = document.getElementById('frontier-reveal-key');
-            if (frontierRevealBtn) frontierRevealBtn.textContent = 'Reveal';
+
 
             const createPass = document.getElementById('backup-create-passphrase');
             if (createPass) { createPass.value = ''; createPass.type = 'password'; }
@@ -3929,13 +4840,9 @@
                     updatePayload.internet_access_apps = selectedApps;
                     updatePayload.internet_access = Boolean(selectedAgents.length > 0 || selectedApps.length > 0 || selectedPlugins.length > 0);
                 }
-                const frontierKeyInput = document.getElementById('frontier-api-key');
-                if (frontierKeyInput && frontierKeyInput.value !== '••••••••') {
-                    updatePayload.openrouter_api_key = frontierKeyInput.value.trim();
-                }
-                const frontierModelInput = document.getElementById('frontier-default-model');
-                if (frontierModelInput && frontierModelInput.value.trim()) {
-                    updatePayload.openrouter_model = frontierModelInput.value.trim();
+                const frontierModelSelect = document.getElementById('frontier-default-model');
+                if (frontierModelSelect && frontierModelSelect.value.trim()) {
+                    updatePayload.perfient_router_model = frontierModelSelect.value.trim();
                 }
                 const settingsResponse = await fetch('/api/settings', {
                     method: 'PUT', headers: { 'Content-Type': 'application/json' },
@@ -4045,9 +4952,96 @@
                     });
                     if (res.ok) {
                         const data = await res.json();
-                        updateDeviceAccessUI(data.device_access !== false, data.tunnel_active !== false, data.remote_domain, data.local_domain);
+                        updateDeviceAccessUI(data.device_access !== false, data.tunnel_active !== false, data.remote_domain, data.local_domain, data.remote_configured);
                     }
                 } catch (_) {}
+            });
+        }
+
+        const devAccessConfigureBtn = document.getElementById('device-access-configure-btn');
+        if (devAccessConfigureBtn) {
+            devAccessConfigureBtn.addEventListener('click', () => {
+                const setupBox = document.getElementById('device-access-setup-box');
+                if (setupBox) {
+                    setupBox.style.display = setupBox.style.display === 'none' ? 'block' : 'none';
+                }
+            });
+        }
+
+        document.querySelectorAll('input[name="device-access-provider"]').forEach(radio => {
+            radio.addEventListener('change', () => {
+                setDeviceAccessProviderView(radio.value);
+                const notice = document.getElementById('device-access-config-notice');
+                if (notice) notice.textContent = '';
+            });
+        });
+
+        const daSaveOwnBtn = document.getElementById('da-save-own-btn');
+        if (daSaveOwnBtn) {
+            daSaveOwnBtn.addEventListener('click', async () => {
+                const notice = document.getElementById('device-access-config-notice');
+                const payload = {
+                    provider: 'own',
+                    public_base_url: (document.getElementById('da-public-url')?.value || '').trim(),
+                    frp_server_addr: (document.getElementById('da-frp-addr')?.value || '').trim(),
+                    frp_server_port: Number(document.getElementById('da-frp-port')?.value || 7000),
+                    frp_auth_token: (document.getElementById('da-frp-token')?.value || '').trim(),
+                    frp_subdomain: (document.getElementById('da-frp-subdomain')?.value || '').trim(),
+                    frp_ssh_remote_port: Number(document.getElementById('da-frp-ssh-port')?.value || 6000),
+                };
+                if (notice) notice.textContent = 'Saving remote server configuration…';
+                daSaveOwnBtn.disabled = true;
+                try {
+                    const res = await fetch('/api/device/tunnel/configure', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload),
+                    });
+                    const data = await res.json();
+                    if (!res.ok) throw new Error(data.detail || 'Could not save remote server configuration.');
+                    if (notice) {
+                        notice.style.color = '#15803d';
+                        notice.textContent = data.message || 'Own remote server configuration saved.';
+                    }
+                    updateDeviceAccessUI(data.device_access !== false, data.tunnel_active !== false, data.remote_domain, data.local_domain, data.remote_configured);
+                    populateDeviceAccessConfigForm(data);
+                } catch (err) {
+                    if (notice) {
+                        notice.style.color = 'var(--danger, #dc2626)';
+                        notice.textContent = err.message || 'Failed to save remote server configuration.';
+                    }
+                } finally {
+                    daSaveOwnBtn.disabled = false;
+                }
+            });
+        }
+
+        const daSelectPerfientBtn = document.getElementById('da-select-perfient-btn');
+        if (daSelectPerfientBtn) {
+            daSelectPerfientBtn.addEventListener('click', async () => {
+                const notice = document.getElementById('device-access-config-notice');
+                daSelectPerfientBtn.disabled = true;
+                try {
+                    const res = await fetch('/api/device/tunnel/configure', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ provider: 'perfient' }),
+                    });
+                    const data = await res.json();
+                    if (!res.ok) throw new Error(data.detail || 'Could not update selection.');
+                    if (notice) {
+                        notice.style.color = 'var(--ink)';
+                        notice.textContent = data.message || 'Please contact the Perfient team to provision Perfient Server remote access.';
+                    }
+                    updateDeviceAccessUI(true, false, data.remote_domain, data.local_domain, false);
+                } catch (err) {
+                    if (notice) {
+                        notice.style.color = 'var(--danger, #dc2626)';
+                        notice.textContent = err.message || 'Could not save Perfient Server selection.';
+                    }
+                } finally {
+                    daSelectPerfientBtn.disabled = false;
+                }
             });
         }
 
@@ -4479,68 +5473,159 @@
         const checkUpdatesBtn = document.getElementById('device-check-updates-btn');
         if (checkUpdatesBtn) checkUpdatesBtn.addEventListener('click', checkForUpdates);
 
-        window.updateAllFrontierModelSelects = function(hasKey) {
-            const cloudModels = [
-                { value: 'qwen/qwen-2.5-coder-32b-instruct', label: '🌐 Qwen 2.5 Coder 32B' },
-                { value: 'anthropic/claude-3.5-sonnet', label: '🌐 Claude 3.5 Sonnet' },
-                { value: 'openai/gpt-4o', label: '🌐 GPT-4o' },
-                { value: 'deepseek/deepseek-chat', label: '🌐 DeepSeek V3' },
-                { value: 'google/gemini-2.0-flash-001', label: '🌐 Gemini 2.0 Flash' },
-                { value: 'meta-llama/llama-3.3-70b-instruct', label: '🌐 Llama 3.3 70B' }
-            ];
+        window.refreshAllRouterModelSelects = async function() {
+            try {
+                const res = await fetch('/api/ai/models', { cache: 'no-store' });
+                if (!res.ok) return;
+                const data = await res.json();
+                window.perfientModelCatalog.clear();
 
-            ['frontier-cloud-optgroup', 'code-frontier-cloud-optgroup'].forEach(groupId => {
-                const group = document.getElementById(groupId);
-                if (!group) return;
-                group.innerHTML = '';
-                if (hasKey) {
-                    cloudModels.forEach(m => {
-                        const opt = document.createElement('option');
-                        opt.value = m.value;
-                        opt.textContent = m.label;
-                        group.appendChild(opt);
-                    });
-                } else {
-                    const opt = document.createElement('option');
-                    opt.value = '__configure_openrouter__';
-                    opt.textContent = '⚙️ Configure OpenRouter in Settings to use frontier models…';
-                    group.appendChild(opt);
-                }
-            });
+                const frontierModels = Array.isArray(data.frontier_models) ? data.frontier_models : [];
+                const byokModels = Array.isArray(data.byok_models) ? data.byok_models : [];
+
+                frontierModels.forEach(m => window.perfientModelCatalog.set(m.id, m));
+                byokModels.forEach(m => window.perfientModelCatalog.set(m.id, m));
+
+                const populatePair = (cloudGroupId, byokGroupId, selectId, badgeId) => {
+                    const cloudGroup = document.getElementById(cloudGroupId);
+                    const byokGroup = document.getElementById(byokGroupId);
+                    const selectEl = document.getElementById(selectId);
+                    const prevVal = selectEl ? selectEl.value : '';
+
+                    if (cloudGroup) {
+                        cloudGroup.innerHTML = '';
+                        frontierModels.forEach(m => {
+                            const opt = document.createElement('option');
+                            opt.value = m.id;
+                            opt.textContent = formatRouterModelOptionLabel(m);
+                            cloudGroup.appendChild(opt);
+                        });
+                    }
+                    if (byokGroup) {
+                        byokGroup.innerHTML = '';
+                        if (byokModels.length) {
+                            byokModels.forEach(m => {
+                                const opt = document.createElement('option');
+                                opt.value = m.id;
+                                opt.textContent = `🔑 ${m.displayName || m.id} · 0 cr`;
+                                byokGroup.appendChild(opt);
+                            });
+                        } else {
+                            const opt = document.createElement('option');
+                            opt.value = '__configure_byok__';
+                            opt.textContent = '🔑 Add your OpenAI / Claude / Gemini API key in Settings…';
+                            byokGroup.appendChild(opt);
+                        }
+                    }
+                    if (selectEl) {
+                        if (prevVal && Array.from(selectEl.options).some(o => o.value === prevVal)) {
+                            selectEl.value = prevVal;
+                        }
+                        const isCloud = selectEl.value.startsWith('perfient/') || selectEl.value.startsWith('byok/');
+                        selectEl.classList.toggle('cloud-active', isCloud);
+                        renderSelectedModelBadges(selectEl, badgeId);
+                    }
+                };
+
+                populatePair('frontier-cloud-optgroup', 'byok-cloud-optgroup', 'frontier-model-select', 'chat-model-badges');
+                populatePair('code-frontier-cloud-optgroup', 'code-byok-cloud-optgroup', 'code-frontier-model-select', 'code-model-badges');
+            } catch (_) {}
         };
 
-        function handleFrontierSelectChange(selectEl, fallbackDefault) {
+        function handleFrontierSelectChange(selectEl, fallbackDefault, badgeContainerId) {
             if (!selectEl) return;
             selectEl.addEventListener('change', () => {
-                if (selectEl.value === '__configure_openrouter__') {
+                if (selectEl.value === '__configure_byok__') {
                     selectEl.value = fallbackDefault;
                     if (typeof window.setView === 'function') window.setView('settings');
                     const frontierTab = document.getElementById('settings-frontier-tab');
                     if (frontierTab) frontierTab.click();
                     return;
                 }
-                const isCloud = selectEl.value.includes('/');
+                const isCloud = selectEl.value.startsWith('perfient/') || selectEl.value.startsWith('byok/');
                 selectEl.classList.toggle('cloud-active', isCloud);
+                renderSelectedModelBadges(selectEl, badgeContainerId);
             });
         }
 
         const frontierSelect = document.getElementById('frontier-model-select');
         if (frontierSelect) {
-            handleFrontierSelectChange(frontierSelect, 'user.my-local-agent-router');
+            handleFrontierSelectChange(frontierSelect, 'user.my-local-agent-router', 'chat-model-badges');
         }
         const codeFrontierSelect = document.getElementById('code-frontier-model-select');
         if (codeFrontierSelect) {
-            handleFrontierSelectChange(codeFrontierSelect, 'Qwen2.5-Coder-7B-Instruct-GGUF');
+            handleFrontierSelectChange(codeFrontierSelect, 'Qwen2.5-Coder-7B-Instruct-GGUF', 'code-model-badges');
         }
 
-        fetch('/api/settings', { cache: 'no-store' })
-            .then(res => res.json())
-            .then(data => {
-                if (window.updateAllFrontierModelSelects) {
-                    window.updateAllFrontierModelSelects(Boolean(data.openrouter_api_key_configured));
+        ['chat-credit-pill', 'code-credit-pill'].forEach(btnId => {
+            const btn = document.getElementById(btnId);
+            if (btn) {
+                btn.addEventListener('click', () => {
+                    if (typeof window.setView === 'function') window.setView('settings');
+                    const frontierTab = document.getElementById('settings-frontier-tab');
+                    if (frontierTab) frontierTab.click();
+                });
+            }
+        });
+        const refreshCreditsBtn = document.getElementById('refresh-credits-btn');
+        if (refreshCreditsBtn) refreshCreditsBtn.addEventListener('click', () => window.refreshCreditBalance());
+
+        const cloudConnectBtn = document.getElementById('cloud-connect-btn');
+        if (cloudConnectBtn) {
+            cloudConnectBtn.addEventListener('click', async () => {
+                const notice = document.getElementById('frontier-notice');
+                const customUrlInput = document.getElementById('cloud-custom-url');
+                const customUrl = customUrlInput ? customUrlInput.value.trim() : '';
+                cloudConnectBtn.disabled = true;
+                cloudConnectBtn.textContent = 'Connecting…';
+                if (notice) notice.textContent = 'Registering this Perfient Box with Perfient Cloud…';
+                try {
+                    const res = await fetch('/api/cloud/connect', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ cloud_url: customUrl || null }),
+                    });
+                    const parsed = await parseJsonResponse(res);
+                    if (!parsed.ok) {
+                        throw new Error(parsed.data?.detail || 'Could not connect to Perfient Cloud');
+                    }
+                    renderCloudConnection(parsed.data);
+                    if (notice) notice.textContent = '✓ Connected to Perfient Cloud.';
+                    await loadFrontierSettings(false);
+                } catch (err) {
+                    cloudConnectBtn.disabled = false;
+                    cloudConnectBtn.textContent = 'Connect to Perfient Cloud';
+                    if (notice) notice.textContent = err.message || 'Could not connect to Perfient Cloud.';
                 }
-            })
-            .catch(() => {});
+            });
+        }
+
+        const cloudDisconnectBtn = document.getElementById('cloud-disconnect-btn');
+        if (cloudDisconnectBtn) {
+            cloudDisconnectBtn.addEventListener('click', async () => {
+                const notice = document.getElementById('frontier-notice');
+                const confirmed = window.confirm(
+                    'Disconnect this Perfient Box from Perfient Cloud? Your local key will be deleted. Any unused prepaid credits remain on your account ID on the server.'
+                );
+                if (!confirmed) return;
+                try {
+                    const res = await fetch('/api/cloud/connect', { method: 'DELETE' });
+                    const parsed = await parseJsonResponse(res);
+                    if (!parsed.ok) {
+                        throw new Error(parsed.data?.detail || 'Disconnect failed');
+                    }
+                    renderCloudConnection(parsed.data);
+                    if (notice) notice.textContent = 'Disconnected from Perfient Cloud.';
+                    await loadFrontierSettings(false);
+                } catch (err) {
+                    if (notice) notice.textContent = err.message || 'Disconnect failed.';
+                }
+            });
+        }
+
+        loadCloudConnectionStatus();
+        window.refreshAllRouterModelSelects();
+        window.refreshCreditBalance();
 
         // --- Users Management Listeners ---
         const usersRefreshBtn = document.getElementById('users-refresh-btn');

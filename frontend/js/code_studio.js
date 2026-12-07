@@ -1285,7 +1285,9 @@
                 code_allow_write: true,
                 code_allow_execute: true,
                 history: currentConversation.slice(-6),
-                attachments: rawAttachments
+                attachments: rawAttachments,
+                client_timezone: (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch (_) { return null; } })(),
+                client_utc_offset_minutes: -new Date().getTimezoneOffset()
             };
 
             // Clear attachments once sent
@@ -1352,6 +1354,7 @@
                     } else if (event.type === 'result') {
                         statusEl?.remove();
                         const data = event.data || {};
+                        if (data.credits_used !== undefined && window.refreshCreditBalance) { window.refreshCreditBalance(); }
                         const content = data.content || streamedText;
                         if (streamBubble) streamBubble.remove();
                         const finalBubble = appendCodeBubble('assistant', content, data.sources || [], data.resource_trace, data.timestamp || Date.now());

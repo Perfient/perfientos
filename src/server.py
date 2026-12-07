@@ -115,6 +115,12 @@ except Exception:
 async def lifespan(app: FastAPI):
 
     try:
+        from core.database import init_billing_db
+        init_billing_db()
+    except Exception as exc:
+        logging.getLogger(__name__).warning("Could not initialize billing database: %s", exc)
+
+    try:
 
         synchronize_gaia_internet_access()
 
@@ -274,13 +280,12 @@ from core.config import (
     VLLM_URL,
     WORKFLOWS_DIR,
     resolve_image_endpoints,
+    resolve_remote_access_config,
 )
 
 EXTENSION_ID_PATTERN = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 
-OPENROUTER_API_URL = os.environ.get("OPENROUTER_API_URL", "https://openrouter.ai/api/v1/chat/completions")
-
-OPENROUTER_DEFAULT_MODEL = os.environ.get("OPENROUTER_DEFAULT_MODEL", "anthropic/claude-3.5-sonnet")
+from core.config import PERFIENT_ROUTER_DEFAULT_MODEL
 
 
 
@@ -450,9 +455,9 @@ CODE_MODE_SYSTEM_PROMPT = (
 
     "   When asked to review the codebase, check for unused functions, or analyze architecture, use your tools to explore the project files directly.\n"
 
-    "8. Timestamp Requirement:\n"
+    "8. Timestamp Accuracy:\n"
 
-    "   Always include the current date and time (using the authoritative clock reference provided in the prompt, e.g. `[Date: October 15, 2026 | Time: 16:25 UTC]`) at the beginning or conclusion of your response, so the user has an exact timestamp of when this analysis was completed."
+    "   Only include the current date and time when it is directly relevant to the user's request. When stating a time, use the user's local timezone by default unless UTC or another location is explicitly requested."
 
 )
 
@@ -495,6 +500,8 @@ def _code_mode_system_prompt(req: ChatRequest) -> str:
             "If the user wishes to modify files directly on disk, they can attach a project folder using 'Choose project'."
 
         )
+
+    parts.append(_language_response_policy())
 
     return "\n\n".join(parts)
 
@@ -617,6 +624,10 @@ class ChatRequest(BaseModel):
     target_agent: str | None = Field(default=None, max_length=128)
 
     target_plugin: str | None = Field(default=None, max_length=128)
+
+    client_timezone: str | None = Field(default=None, max_length=64)
+
+    client_utc_offset_minutes: int | None = Field(default=None, ge=-840, le=840)
 
 
 
@@ -2652,6 +2663,26 @@ def _discover_first_loaded_model(chat_url: str, headers: dict) -> str:
     return ""
 
 
+LOCAL_MODEL_IDLE_WARMUP_SECONDS = max(
+    30, int(os.environ.get("LOCAL_MODEL_IDLE_WARMUP_SECONDS", "300") or "300")
+)
+_LAST_LOCAL_INFERENCE_AT: float = 0.0
+
+
+def is_local_model_idle(now: float | None = None) -> bool:
+    """Return True if local inference has not run recently and the model may need cold warmup."""
+    if _LAST_LOCAL_INFERENCE_AT <= 0.0:
+        return True
+    current = time.monotonic() if now is None else float(now)
+    return (current - _LAST_LOCAL_INFERENCE_AT) >= LOCAL_MODEL_IDLE_WARMUP_SECONDS
+
+
+def mark_local_inference_active(now: float | None = None) -> None:
+    """Record that a local inference engine is warm and actively loaded."""
+    global _LAST_LOCAL_INFERENCE_AT
+    _LAST_LOCAL_INFERENCE_AT = time.monotonic() if now is None else float(now)
+
+
 def _post_lemonade(payload: dict, stream: bool = False, timeout: int = 300) -> requests.Response:
     # Resolve router pseudo-model names to real local appliance models
     if payload.get("model") in {"user.my-local-agent-router", LOCAL_ROUTER_MODEL, "local", "smart", "auto"}:
@@ -2680,6 +2711,7 @@ def _post_lemonade(payload: dict, stream: bool = False, timeout: int = 300) -> r
                         url, headers=headers, json=remapped_payload, timeout=timeout, stream=stream
                     )
                     if retry_resp.ok:
+                        mark_local_inference_active()
                         return retry_resp
                     resp = retry_resp
             if resp.status_code in {400, 422} and has_tools:
@@ -2688,8 +2720,10 @@ def _post_lemonade(payload: dict, stream: bool = False, timeout: int = 300) -> r
                 fallback_payload.pop("tool_choice", None)
                 fallback_resp = requests.post(url, headers=headers, json=fallback_payload, timeout=timeout, stream=stream)
                 if fallback_resp.ok:
+                    mark_local_inference_active()
                     return fallback_resp
             if resp.ok:
+                mark_local_inference_active()
                 return resp
             resp.raise_for_status()
         except Exception as exc:
@@ -2706,6 +2740,7 @@ def _post_lemonade(payload: dict, stream: bool = False, timeout: int = 300) -> r
             try:
                 resp = requests.post(url, headers=headers, json=fallback_payload, timeout=timeout, stream=stream)
                 if resp.ok:
+                    mark_local_inference_active()
                     return resp
             except Exception:
                 continue
@@ -2721,7 +2756,7 @@ _post_local_llm = _post_lemonade
 
 
 def llm_complete(system_prompt: str, messages: list[dict], *, max_tokens: int = 1024,
-                 temperature: float = 0.2, model: str = "") -> str:
+                 temperature: float = 0.2, model: str = "", on_chunk=None) -> str:
     """Send structured chat messages to the configured local inference engine and collect its response."""
     chosen_model = model or os.environ.get("CHAT_MODEL_NAME", CHAT_MODEL_NAME) or CHAT_MODEL_NAME
     if chosen_model in {"user.my-local-agent-router", LOCAL_ROUTER_MODEL, "local", "smart", "auto"}:
@@ -2745,39 +2780,45 @@ def llm_complete(system_prompt: str, messages: list[dict], *, max_tokens: int = 
                 exc = inner_exc
         if exc is not None:
             try:
-                settings = _load_box_settings()
-                openrouter_key = str(settings.get("openrouter_api_key") or os.environ.get("OPENROUTER_API_KEY") or "").strip()
-                if openrouter_key and openrouter_key != "••••••••":
-                    frontier_model = str(settings.get("openrouter_model") or OPENROUTER_DEFAULT_MODEL).strip()
+                from ai.model_registry import model_registry
+                if model_registry.has_any_configured_provider():
+                    settings = _load_box_settings()
+                    frontier_model = str(settings.get("perfient_router_model") or PERFIENT_ROUTER_DEFAULT_MODEL).strip()
                     logging.getLogger(__name__).info(
-                        "Local inference engine (%s) offline; falling back to OpenRouter %s",
+                        "Local inference engine (%s) offline; falling back to Perfient Router %s",
                         engine_label,
                         frontier_model,
                     )
-                    return _complete_openrouter_sync(
-                        system_prompt, messages, max_tokens=max_tokens, temperature=temperature, model=frontier_model, api_key=openrouter_key
+                    return _complete_perfient_router_sync(
+                        system_prompt, messages, max_tokens=max_tokens, temperature=temperature, model=frontier_model
                     )
             except Exception as cloud_exc:
-                logging.getLogger(__name__).warning("OpenRouter fallback failed: %s", cloud_exc)
+                logging.getLogger(__name__).warning("Perfient Router fallback failed: %s", cloud_exc)
             err_detail = str(exc)
             resp_obj = getattr(exc, "response", None)
             if resp_obj is not None and getattr(resp_obj, "status_code", 0) == 404:
                 err_detail = (
                     f"Model '{chosen_model}' is not loaded in inference engine '{engine_label}'. "
-                    f"Ensure the model is loaded/pulled in {engine_label} or configure OpenRouter in Settings -> Frontier Models."
+                    f"Ensure the model is loaded/pulled in {engine_label} or select a Perfient Router EU model."
                 )
             raise HTTPException(
                 status_code=502,
                 detail=f"⚠️ Local AI inference engine ({engine_label}) is not responding: {err_detail}"
             ) from exc
+    response.encoding = "utf-8"
     if "text/event-stream" not in response.headers.get("Content-Type", "").lower():
-        return response.json().get("choices", [{}])[0].get("message", {}).get("content", "")
+        direct = response.json().get("choices", [{}])[0].get("message", {}).get("content", "")
+        if direct and on_chunk is not None:
+            try:
+                on_chunk(direct)
+            except Exception:
+                pass
+        return direct
     chunks = []
-    for line in response.iter_lines(decode_unicode=True):
-        if not line:
+    for raw_line in response.iter_lines(decode_unicode=False):
+        if not raw_line:
             continue
-        if isinstance(line, bytes):
-            line = line.decode("utf-8", errors="replace")
+        line = raw_line.decode("utf-8", errors="replace") if isinstance(raw_line, (bytes, bytearray)) else str(raw_line)
         if not line.startswith("data:"):
             continue
         data = line[5:].strip()
@@ -2792,6 +2833,11 @@ def llm_complete(system_prompt: str, messages: list[dict], *, max_tokens: int = 
             content = (choices[0].get("delta") or {}).get("content")
             if isinstance(content, str):
                 chunks.append(content)
+                if content and on_chunk is not None:
+                    try:
+                        on_chunk(content)
+                    except Exception:
+                        pass
     return "".join(chunks)
 
 
@@ -2815,16 +2861,17 @@ def _call_external_agent_runtime(
     *,
     max_tokens: int = 1024,
     temperature: float = 0.2,
+    on_chunk=None,
 ) -> tuple[str, str] | None:
     """Dispatch chat turn to an external autonomous agent container (`hermes` / `gaia`) with clean fallback."""
     aid = (agent_id or "").strip().lower()
     if aid == "hermes":
         raw_url = os.environ.get("HERMES_CHAT_URL", HERMES_CHAT_URL)
-        api_key = (os.environ.get("HERMES_API_KEY", HERMES_API_KEY) or "").strip()
+        api_key = (os.environ.get("HERMES_API_KEY", HERMES_API_KEY) or _load_box_settings().get("hermes_api_key") or "").strip()
         model_name = (os.environ.get("HERMES_AGENT_MODEL", "hermes-agent") or "hermes-agent").strip()
     elif aid == "gaia":
         raw_url = os.environ.get("GAIA_CHAT_URL", GAIA_CHAT_URL)
-        api_key = (os.environ.get("GAIA_API_KEY", GAIA_API_KEY) or "").strip()
+        api_key = (os.environ.get("GAIA_API_KEY", GAIA_API_KEY) or _load_box_settings().get("gaia_api_key") or "").strip()
         model_name = (os.environ.get("GAIA_AGENT_MODEL", GAIA_AGENT_MODEL) or "gaia").strip()
     else:
         return None
@@ -2837,19 +2884,60 @@ def _call_external_agent_runtime(
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
+    use_stream = on_chunk is not None
     payload = {
         "model": model_name,
         "messages": full_messages,
-        "stream": False,
+        "stream": use_stream,
         "max_tokens": max_tokens,
         "temperature": temperature,
     }
     try:
-        resp = requests.post(target_url, headers=headers, json=payload, timeout=300)
+        req_kwargs = {"headers": headers, "json": payload, "timeout": 300}
+        if use_stream:
+            req_kwargs["stream"] = True
+        resp = requests.post(target_url, **req_kwargs)
         resp.raise_for_status()
+        resp.encoding = "utf-8"
+        if use_stream and "text/event-stream" in (resp.headers.get("Content-Type") or "").lower():
+            chunks: list[str] = []
+            for raw_line in resp.iter_lines(decode_unicode=False):
+                if not raw_line:
+                    continue
+                line = raw_line.decode("utf-8", errors="replace") if isinstance(raw_line, (bytes, bytearray)) else str(raw_line)
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    event = json.loads(data)
+                except ValueError:
+                    continue
+                choices = event.get("choices") or []
+                if choices:
+                    delta = (choices[0].get("delta") or {}).get("content")
+                    if isinstance(delta, str) and delta:
+                        chunks.append(delta)
+                        try:
+                            on_chunk(delta)
+                        except Exception:
+                            pass
+            joined = "".join(chunks)
+            if joined.strip():
+                mark_local_inference_active()
+                return (joined, model_name)
+            return None
+
         body = resp.json() if resp.content else {}
         content = (body.get("choices") or [{}])[0].get("message", {}).get("content", "")
         if isinstance(content, str) and content.strip():
+            if on_chunk is not None:
+                try:
+                    on_chunk(content)
+                except Exception:
+                    pass
+            mark_local_inference_active()
             return (content, model_name)
     except Exception as exc:
         logging.getLogger(__name__).warning(
@@ -2864,13 +2952,39 @@ def _call_external_agent_runtime(
 
 
 
+_LANGUAGE_NAMES_BY_CODE = {
+    "en": "English",
+    "de": "German",
+    "fr": "French",
+    "es": "Spanish",
+    "it": "Italian",
+    "nl": "Dutch",
+}
+
+
+def _language_response_policy() -> str:
+    """Return a mandatory instruction requiring agents to reply in the user's query language."""
+    try:
+        lang_code = str(_load_box_settings().get("box_language", "en") or "en").strip().lower()
+    except Exception:
+        lang_code = "en"
+    fallback_lang = _LANGUAGE_NAMES_BY_CODE.get(lang_code, "English")
+    return (
+        "Language Rule (Mandatory): Always detect and respond in the exact same language as the user's "
+        "latest message (for example, if the user writes in German, reply completely in German; if in French, "
+        "reply in French; if in Spanish, reply in Spanish; if in English, reply in English). "
+        "Do NOT reply in English unless the user wrote in English or explicitly asked for English. "
+        f"Only if the message language is ambiguous (such as raw code or numbers alone), default to {fallback_lang}."
+    )
+
+
 def _agent_system_prompt(agent: dict, write_access: bool, code_mode: bool = False,
 
                          relevant_skills: set[str] | None = None) -> str:
 
     if code_mode:
 
-        return CODE_MODE_SYSTEM_PROMPT
+        return CODE_MODE_SYSTEM_PROMPT + "\n\n" + _language_response_policy()
 
     parts = []
 
@@ -2908,29 +3022,117 @@ def _agent_system_prompt(agent: dict, write_access: bool, code_mode: bool = Fals
 
         )
 
+    parts.append(_language_response_policy())
+
     return "\n\n".join(p for p in parts if p.strip())
 
 
 
 
 
-def _current_datetime_context() -> str:
+def _static_datetime_policy() -> str:
+    """Static clock policy for system prompts (keeps KV-cache prefix constant across turns)."""
+    return (
+        "Clock & Timezone Policy: The exact current date and time in the user's local timezone and UTC "
+        "are provided inside `[Reference clock — ...]` at the top of the latest user message. "
+        "Treat that reference clock as authoritative for today, yesterday, tomorrow, current year, and past vs upcoming events. "
+        "When asked for the current time or date in a specific city, country, or timezone, convert accurately from UTC "
+        "using that location's UTC offset (never present raw UTC as another city's local time). "
+        "Only mention the current date or time in your reply when the user asks about the time/date or it is directly relevant; "
+        "when stating the user's current time, report their local clock time rather than UTC unless UTC is explicitly requested."
+    )
 
-    """Provide a reliable clock reference from the Perfient Box system clock with timezone guidance."""
 
+_SIMPLE_CONVERSATIONAL_ACTION_WORDS = (
+    "file", "folder", "document", "doc", "pdf", "email", "inbox", "mail", "send",
+    "search", "web", "browse", "workflow", "code", "script", "python", "docker",
+    "container", "storage", "upload", "index", "photo", "image", "draw", "generate",
+    "datei", "ordner", "dokument", "suche", "postfach", "nachricht", "suchen",
+)
+
+
+def _is_simple_conversational_turn(
+    prompt: str,
+    req: ChatRequest,
+    local_tools: set,
+    plugin_tools: list,
+) -> bool:
+    """Return True when a short chat turn needs no agent/tool orchestration and can stream directly."""
+    clean = (prompt or "").strip()
+    if not clean or len(clean) > 160:
+        return False
+    if (req.mode or "chat").lower() != "chat" or req.attachments:
+        return False
+    if local_tools or plugin_tools:
+        return False
+    lowered = clean.lower()
+    if any(word in lowered for word in _SIMPLE_CONVERSATIONAL_ACTION_WORDS):
+        return False
+    return True
+
+
+def _resolve_user_local_datetime(
+    client_timezone: str | None = None,
+    client_utc_offset_minutes: int | None = None,
+) -> tuple[datetime, datetime, str, str]:
+    """Return (now_utc, now_local, tz_label, offset_str) using the user's browser timezone when supplied."""
     now_utc = datetime.now(timezone.utc)
+    now_local = None
+    tz_label = ""
 
-    now_local = datetime.now().astimezone()
+    tz_name = (client_timezone or "").strip()
+    if tz_name and ZoneInfo is not None:
+        try:
+            zi = ZoneInfo(tz_name)
+            now_local = now_utc.astimezone(zi)
+            tz_label = now_local.tzname() or tz_name
+        except Exception:
+            now_local = None
+
+    if now_local is None and client_utc_offset_minutes is not None:
+        try:
+            offset_mins = max(-840, min(840, int(client_utc_offset_minutes)))
+            sign = "+" if offset_mins >= 0 else "-"
+            abs_m = abs(offset_mins)
+            offset_name = f"UTC{sign}{abs_m // 60:02d}:{abs_m % 60:02d}"
+            fixed_tz = timezone(timedelta(minutes=offset_mins), name=offset_name)
+            now_local = now_utc.astimezone(fixed_tz)
+            tz_label = tz_name or offset_name
+        except Exception:
+            now_local = None
+
+    if now_local is None:
+        now_local = datetime.now().astimezone()
+        tz_label = now_local.tzname() or "Local"
 
     local_offset = now_local.strftime("%z")
+    offset_str = f"UTC{local_offset[:3]}:{local_offset[3:]}" if len(local_offset) == 5 else "UTC"
+    if tz_name and tz_label != tz_name and not tz_label.startswith("UTC"):
+        tz_label = f"{tz_name} / {tz_label}"
+    elif tz_name and not tz_label:
+        tz_label = tz_name
+    return now_utc, now_local, tz_label, offset_str
 
-    local_offset_str = f"UTC{local_offset[:3]}:{local_offset[3:]}" if local_offset else "UTC"
+
+def _current_datetime_context(
+    client_timezone: str | None = None,
+    client_utc_offset_minutes: int | None = None,
+) -> str:
+
+    """Provide a reliable clock reference anchored in the user's local timezone and UTC."""
+
+    now_utc, now_local, tz_label, offset_str = _resolve_user_local_datetime(
+        client_timezone=client_timezone,
+        client_utc_offset_minutes=client_utc_offset_minutes,
+    )
 
     return (
 
-        f"Authoritative clock reference: {now_utc.strftime('%A, %B %d, %Y %H:%M:%S UTC')} "
+        f"Authoritative clock reference — User local time: {now_local.strftime('%A, %B %d, %Y %H:%M:%S')} "
 
-        f"(server local time: {now_local.strftime('%I:%M:%S %p %Z')}, offset {local_offset_str}). "
+        f"({tz_label}, {offset_str}; 12h: {now_local.strftime('%I:%M %p')}) | "
+
+        f"UTC: {now_utc.strftime('%A, %B %d, %Y %H:%M:%S UTC')}. "
 
         "Use this as the definitive anchor for today, yesterday, tomorrow, current year, and past vs upcoming events. "
 
@@ -2946,7 +3148,9 @@ def _current_datetime_context() -> str:
 
         "and never just append an offset without converting the clock hours and minutes. "
 
-        "Response Date & Time Requirement: Always state the current date & time clearly in your response (e.g. `[Date: October 15, 2026 | Time: 16:27 UTC]` or inline) so the user has a clear, authoritative timestamp."
+        "Only mention the current date or time in your reply when the user asks about the time/date or it is directly relevant; "
+
+        f"when stating the user's current time, report the local clock time ({now_local.strftime('%H:%M')} {offset_str}) rather than raw UTC unless UTC is explicitly requested."
 
     )
 
@@ -2954,29 +3158,28 @@ def _current_datetime_context() -> str:
 
 
 
-def _with_current_datetime(content):
+def _with_current_datetime(
+    content,
+    client_timezone: str | None = None,
+    client_utc_offset_minutes: int | None = None,
+):
 
     """Put the clock context in the active user turn for backends that weaken system prompts."""
 
-    now_utc = datetime.now(timezone.utc)
-
-    now_local = datetime.now().astimezone()
-
-    local_offset = now_local.strftime("%z")
-
-    local_offset_str = f"UTC{local_offset[:3]}:{local_offset[3:]}" if local_offset else "UTC"
+    now_utc, now_local, tz_label, offset_str = _resolve_user_local_datetime(
+        client_timezone=client_timezone,
+        client_utc_offset_minutes=client_utc_offset_minutes,
+    )
 
     clock_note = (
 
-        f"[Perfient Box reference clock: {now_utc.strftime('%A, %B %d, %Y %H:%M:%S UTC')} "
+        f"[Reference clock — User local time: {now_local.strftime('%A, %B %d, %Y %H:%M:%S')} ({tz_label}, {offset_str}) | "
 
-        f"(server local time: {now_local.strftime('%I:%M:%S %p %Z')}, offset {local_offset_str}). "
+        f"UTC: {now_utc.strftime('%H:%M:%S UTC')}. "
 
         "Treat this as the authoritative anchor for dates, current time, and temporal reasoning. "
 
-        "When answering time/date questions for a specific city or region, convert from UTC using that location's offset "
-
-        "to calculate and report the exact local clock time (e.g. UTC + 5:30 for India).]\n\n"
+        "Only state date/time when relevant to the question, and use the user's local time rather than UTC unless another timezone is requested.]\n\n"
 
     )
 
@@ -5542,7 +5745,13 @@ def _past_event_date_context(results: list[dict[str, str]]) -> tuple[str, str] |
 
 
 
-def _answer_from_public_search(prompt: str, results: list[dict[str, str]]) -> str:
+def _answer_from_public_search(
+    prompt: str,
+    results: list[dict[str, str]],
+    *,
+    client_timezone: str | None = None,
+    client_utc_offset_minutes: int | None = None,
+) -> str:
 
     """Summarize gateway results locally, without invoking GAIA's file/browser tools."""
 
@@ -5568,7 +5777,7 @@ def _answer_from_public_search(prompt: str, results: list[dict[str, str]]) -> st
 
         f"You are Perfient, answering a question using Qwen running locally via Lemonade. "
 
-        f"{_current_datetime_context()} Answer directly, concisely, and helpfully by synthesizing the relevant facts "
+        f"{_current_datetime_context(client_timezone=client_timezone, client_utc_offset_minutes=client_utc_offset_minutes)} Answer directly, concisely, and helpfully by synthesizing the relevant facts "
 
         "from the supplied public search results with your reasoning and the authoritative reference clock. "
 
@@ -5580,7 +5789,9 @@ def _answer_from_public_search(prompt: str, results: list[dict[str, str]]) -> st
 
         "Compare event dates against the reference date before describing an event as upcoming or completed. "
 
-        "Do not invent details not supported by the sources, and clarify when search results lack sufficient details."
+        "Do not invent details not supported by the sources, and clarify when search results lack sufficient details. "
+
+        + _language_response_policy()
 
     )
 
@@ -5594,7 +5805,11 @@ def _answer_from_public_search(prompt: str, results: list[dict[str, str]]) -> st
 
                 f"Question: {prompt}\n\nPublic search results:\n{sources}"
 
-                f"{temporal_note}"
+                f"{temporal_note}",
+
+                client_timezone=client_timezone,
+
+                client_utc_offset_minutes=client_utc_offset_minutes,
 
             )}],
 
@@ -5782,7 +5997,7 @@ def _format_agent_task_description(agent: dict, req: ChatRequest, prompt: str) -
 
 
 
-def agent_chat(agent_id: str, req: ChatRequest, write_access: bool, progress=None) -> dict:
+def agent_chat(agent_id: str, req: ChatRequest, write_access: bool, progress=None, on_chunk=None) -> dict:
 
     """Run one chat turn through a specialized agent. Tools are executed in-core."""
 
@@ -5876,7 +6091,12 @@ def agent_chat(agent_id: str, req: ChatRequest, write_access: bool, progress=Non
 
                 progress("thinking", "Summarizing public sources locally…")
 
-            content = _answer_from_public_search(original_blocked_prompt, web_results)
+            content = _answer_from_public_search(
+                original_blocked_prompt,
+                web_results,
+                client_timezone=req.client_timezone,
+                client_utc_offset_minutes=req.client_utc_offset_minutes,
+            )
 
             prefix = "*(Proceeded with internet search and relaxed this query rule for future searches.)*\n\n"
 
@@ -6140,7 +6360,9 @@ def agent_chat(agent_id: str, req: ChatRequest, write_access: bool, progress=Non
 
                                          relevant_skills=relevant_skills)
 
-    system_prompt += "\n\n" + _current_datetime_context()
+    # Keep the system prompt prefix static across turns so llama.cpp/Lemonade can reuse the KV cache;
+    # the live per-second timestamp is supplied in the active user turn via _with_current_datetime().
+    system_prompt += "\n\n" + _static_datetime_policy()
 
     discovery_parts = []
 
@@ -6176,6 +6398,8 @@ def agent_chat(agent_id: str, req: ChatRequest, write_access: bool, progress=Non
 
         system_prompt += "\n" + "\n".join(discovery_parts)
 
+    system_prompt += "\n\n" + _language_response_policy()
+
     web_results: list[dict[str, str]] = []
 
     if web_query and not plugin_tools and req.mode != "code":
@@ -6210,7 +6434,12 @@ def agent_chat(agent_id: str, req: ChatRequest, write_access: bool, progress=Non
 
                 progress("thinking", "Summarizing public sources locally…")
 
-            content = _answer_from_public_search(prompt, web_results)
+            content = _answer_from_public_search(
+                prompt,
+                web_results,
+                client_timezone=req.client_timezone,
+                client_utc_offset_minutes=req.client_utc_offset_minutes,
+            )
 
             if progress:
 
@@ -6408,7 +6637,11 @@ def agent_chat(agent_id: str, req: ChatRequest, write_access: bool, progress=Non
 
         "role": "user",
 
-        "content": _with_current_datetime(_build_chat_message_content(prompt, req.attachments)),
+        "content": _with_current_datetime(
+            _build_chat_message_content(prompt, req.attachments),
+            client_timezone=req.client_timezone,
+            client_utc_offset_minutes=req.client_utc_offset_minutes,
+        ),
 
     })
 
@@ -6464,11 +6697,24 @@ def agent_chat(agent_id: str, req: ChatRequest, write_access: bool, progress=Non
 
             content = ""
 
-            if agent["id"] in {"hermes", "gaia"}:
+            target_external_runtime = agent["id"] if agent["id"] in {"hermes", "gaia"} else ""
+
+            if not target_external_runtime and agent["id"] != "general" and agent.get("runtime", "native") != "docker":
+                try:
+                    from core.runtime_manager import resolve_active_agent_runtime
+                    active_rt, _ = resolve_active_agent_runtime()
+                    if active_rt in {"hermes", "gaia"}:
+                        target_external_runtime = active_rt
+                except Exception:
+                    pass
+
+            simple_direct_turn = _is_simple_conversational_turn(prompt, req, local_tools, plugin_tools)
+
+            if target_external_runtime and not (simple_direct_turn and target_external_runtime == "gaia"):
 
                 external_result = _call_external_agent_runtime(
 
-                    agent["id"],
+                    target_external_runtime,
 
                     system_prompt,
 
@@ -6478,13 +6724,15 @@ def agent_chat(agent_id: str, req: ChatRequest, write_access: bool, progress=Non
 
                     temperature=req.temperature,
 
+                    on_chunk=on_chunk,
+
                 )
 
                 if external_result is not None:
 
                     content, model_reported_override = external_result
 
-                    provider_used = agent["id"]
+                    provider_used = target_external_runtime
 
             if not content:
 
@@ -6492,7 +6740,7 @@ def agent_chat(agent_id: str, req: ChatRequest, write_access: bool, progress=Non
 
                 content = llm_complete(system_prompt, messages, max_tokens=max_tokens,
 
-                                       temperature=req.temperature, model=model_target)
+                                       temperature=req.temperature, model=model_target, on_chunk=on_chunk)
 
     except requests.RequestException as exc:
 
@@ -10905,9 +11153,7 @@ DEFAULT_BOX_SETTINGS = {
 
     "internet_access_apps": [],
 
-    "openrouter_api_key": "",
-
-    "openrouter_model": OPENROUTER_DEFAULT_MODEL,
+    "perfient_router_model": PERFIENT_ROUTER_DEFAULT_MODEL,
 
     "user_code_projects": [],
 
@@ -11021,9 +11267,11 @@ def _load_box_settings() -> dict:
 
         settings["internet_access_apps"] = list(stored.get("internet_access_apps") or [])
 
-        settings["openrouter_api_key"] = str(stored.get("openrouter_api_key") or os.environ.get("OPENROUTER_API_KEY") or "").strip()
+        settings.pop("openrouter_api_key", None)
 
-        settings["openrouter_model"] = str(stored.get("openrouter_model") or OPENROUTER_DEFAULT_MODEL).strip()
+        settings.pop("openrouter_model", None)
+
+        settings["perfient_router_model"] = str(stored.get("perfient_router_model") or PERFIENT_ROUTER_DEFAULT_MODEL).strip()
 
         app_states = dict(DEFAULT_BOX_SETTINGS["app_states"])
 
@@ -11711,9 +11959,7 @@ class BoxSettingsUpdate(BaseModel):
 
     internet_access_apps: list[str] | None = None
 
-    openrouter_api_key: str | None = None
-
-    openrouter_model: str | None = None
+    perfient_router_model: str | None = None
 
 
 
@@ -12641,7 +12887,7 @@ SANDBOX_IMAGE_VERSION = os.environ.get("SANDBOX_IMAGE_VERSION", "1.0.0").strip()
 
 PERFIENT_PUBLIC_BASE_URL = os.environ.get("PERFIENT_PUBLIC_BASE_URL", "").strip().rstrip("/")
 
-PERFIENT_CUSTOM_APP_DOMAIN = os.environ.get("PERFIENT_CUSTOM_APP_DOMAIN", "box.perfient.com").strip().lstrip(".").lower() or "box.perfient.com"
+PERFIENT_CUSTOM_APP_DOMAIN = resolve_remote_access_config()["custom_app_domain"]
 
 PLUGIN_AUTH_METHODS = {"none", "api_key", "oauth2", "bearer", "basic", "custom_header"}
 
@@ -14241,6 +14487,20 @@ def set_extension_state(kind: str, item_id: str, request: Request, payload: Exte
             if manifest:
                 manifest["enabled"] = enabled
                 _replace_manifest(path, manifest)
+
+        try:
+            from core.runtime_manager import get_service_spec, install_runtime_service, stop_runtime_service
+
+            spec = get_service_spec(item_id)
+            if spec and spec.get("service_kind") == "agent":
+                if enabled:
+                    install_runtime_service(spec["id"])
+                else:
+                    stop_runtime_service(spec["id"])
+        except HTTPException as exc:
+            if exc.status_code != 503:
+                raise
+
         AGENTS = load_agents()
 
     elif kind == "skill":
@@ -16013,7 +16273,21 @@ def resolve_custom_app_host(host: str, request: Request):
 
     """Resolve a custom app host and authorize the app-scoped proxy session."""
 
-    manifest = _custom_app_for_host(host)
+    try:
+
+        manifest = _custom_app_for_host(host)
+
+    except HTTPException as exc:
+
+        if exc.status_code == 404:
+
+            # Nginx auth_request only accepts 2xx/401/403 and turns 404 into 500;
+
+            # 403 preserves Nginx's `error_page 403 404 = @app_not_found;` mapping.
+
+            raise HTTPException(status_code=403, detail=exc.detail) from exc
+
+        raise
 
     app_id = str(manifest["id"])
 
@@ -17625,7 +17899,7 @@ def _format_code_project_context_for_prompt(context_text: str | None) -> str:
 
 
 
-def _chat_impl(req: ChatRequest, progress=None):
+def _chat_impl(req: ChatRequest, progress=None, on_chunk=None):
 
     prompt = (req.prompt or req.query or '').strip()
 
@@ -17973,7 +18247,7 @@ def _chat_impl(req: ChatRequest, progress=None):
 
                 agent_id = "coding"
 
-    return agent_chat(agent_id, req, write_access, progress=progress)
+    return agent_chat(agent_id, req, write_access, progress=progress, on_chunk=on_chunk)
 
 
 
@@ -18015,314 +18289,75 @@ def _sanitize_pii(text: str) -> str:
 
 
 
-def _complete_openrouter_sync(
-
+def _complete_perfient_router_sync(
     system_prompt: str,
-
     messages: list[dict],
-
     *,
-
     max_tokens: int = 1024,
-
     temperature: float = 0.2,
-
     model: str = "",
-
-    api_key: str = "",
-
+    user_id: str = "admin",
 ) -> str:
+    """Synchronous completion via Perfient Router with local PII sanitization."""
+    from ai.providers.perfient_router import perfient_router
 
-    """Synchronous completion via OpenRouter with local PII sanitization."""
-
-    if not api_key:
-
-        api_key = str(_load_box_settings().get("openrouter_api_key") or os.environ.get("OPENROUTER_API_KEY") or "").strip()
-
-    if not api_key or api_key == "••••••••":
-
-        raise ValueError("OpenRouter API key is not configured.")
-
-    model_target = model or str(_load_box_settings().get("openrouter_model") or OPENROUTER_DEFAULT_MODEL).strip()
-
-    formatted_messages = []
-
-    if system_prompt:
-
-        formatted_messages.append({"role": "system", "content": system_prompt})
-
-    for m in messages:
-
-        role = m.get("role", "user")
-
-        if role in {"system", "user", "assistant"}:
-
-            formatted_messages.append({
-
-                "role": role,
-
-                "content": _sanitize_pii(str(m.get("content", ""))) if role == "user" else str(m.get("content", ""))
-
-            })
-
-    payload = {
-
-        "model": model_target,
-
-        "messages": formatted_messages,
-
-        "stream": False,
-
-        "temperature": temperature,
-
-        "max_tokens": max_tokens,
-
-    }
-
-    headers = {
-
-        "Authorization": f"Bearer {api_key}",
-
-        "HTTP-Referer": "https://perfient.com",
-
-        "X-Title": "Perfient Sovereign OS Appliance",
-
-        "Content-Type": "application/json",
-
-    }
-
-    resp = requests.post(OPENROUTER_API_URL, headers=headers, json=payload, timeout=90.0)
-
-    resp.raise_for_status()
-
-    data = resp.json()
-
-    choices = data.get("choices") or []
-
-    if choices:
-
-        return choices[0].get("message", {}).get("content", "")
-
-    return ""
+    model_target = (
+        model
+        or str(_load_box_settings().get("perfient_router_model") or PERFIENT_ROUTER_DEFAULT_MODEL).strip()
+    )
+    result = perfient_router.complete(
+        messages,
+        model=model_target,
+        system_prompt=system_prompt or None,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        user_id=user_id,
+        apply_pii_sanitization=True,
+    )
+    return str(result.get("content") or "")
 
 
-
-
-
-def _stream_frontier_openrouter(
-
+def _stream_perfient_router(
     prompt: str,
-
     model_target: str,
-
     conversation_history: list[dict],
-
     system_prompt: str | None = None,
-
     temperature: float = 0.3,
-
     max_tokens: int = 4096,
-
-    api_key: str = "",
-
+    user_id: str = "admin",
 ) -> Iterator[dict]:
-
-    """Streams chat completions from OpenRouter with local PII sanitization applied."""
-
-    if not api_key:
-
-        api_key = str(_load_box_settings().get("openrouter_api_key") or os.environ.get("OPENROUTER_API_KEY") or "").strip()
-
-    if not api_key or api_key == "••••••••":
-
-        yield {
-
-            "type": "error",
-
-            "message": "OpenRouter API key is not configured. Please add your API key in Settings -> Frontier Models."
-
-        }
-
-        return
-
-
-
-    # 🛡️ LOCAL DATA PRIVACY SANITIZATION LAYER
-
-    # Strip sensitive personal identifiers locally before dispatching to cloud
-
-    sanitized_prompt = _sanitize_pii(prompt)
-
-
-
-    messages = []
+    """Stream chat completions via Perfient Router with local PII sanitization & credit metering."""
+    from ai.providers.perfient_router import perfient_router
 
     default_sys = (
-
-        "You are an advanced frontier AI reasoning node connected through the Perfient Sovereign OS appliance. "
-
-        "Sensitive user personal identifiers have been sanitized locally for user privacy. "
-
+        "You are an advanced AI reasoning node connected through PerfientOS and the EU-compliant Perfient Router. "
+        "Sensitive personal identifiers have been sanitized locally for user privacy. "
         "Answer the query accurately, concisely, and helpfully."
-
     )
+    effective_sys = system_prompt or default_sys
+    if "Language Rule (Mandatory):" not in effective_sys:
+        effective_sys = f"{effective_sys}\n\n{_language_response_policy()}"
 
-    messages.append({"role": "system", "content": system_prompt or default_sys})
-
-
-
+    messages: list[dict] = []
     for turn in conversation_history:
-
         role = turn.get("role", "user")
-
         if role in {"user", "assistant"}:
-
-            messages.append({
-
-                "role": role,
-
-                "content": _sanitize_pii(str(turn.get("content", "")))
-
-            })
-
-
-
-    messages.append({"role": "user", "content": sanitized_prompt})
-
-
-
-    payload = {
-
-        "model": model_target,
-
-        "messages": messages,
-
-        "stream": True,
-
-        "temperature": temperature,
-
-        "max_tokens": max_tokens,
-
-    }
-
-
-
-    headers = {
-
-        "Authorization": f"Bearer {api_key}",
-
-        "HTTP-Referer": "https://perfient.com",
-
-        "X-Title": "Perfient Sovereign OS Appliance",
-
-        "Content-Type": "application/json",
-
-    }
-
-
-
-    full_text = ""
-
-    try:
-
-        with requests.post(OPENROUTER_API_URL, headers=headers, json=payload, stream=True, timeout=120.0) as response:
-
-            if response.status_code != 200:
-
-                error_detail = response.text
-
-                try:
-
-                    parsed_err = json.loads(error_detail)
-
-                    err_msg = parsed_err.get("error", {}).get("message") or parsed_err.get("message") or error_detail
-
-                except Exception:
-
-                    err_msg = error_detail
-
-                yield {
-
-                    "type": "error",
-
-                    "message": f"Frontier Cloud (OpenRouter) HTTP {response.status_code}: {err_msg}"
-
-                }
-
-                return
-
-
-
-            for line in response.iter_lines(decode_unicode=True):
-
-                if not line:
-
-                    continue
-
-                line = line.strip()
-
-                if not line.startswith("data:"):
-
-                    continue
-
-                data_str = line[5:].strip()
-
-                if data_str == "[DONE]":
-
-                    break
-
-                try:
-
-                    chunk_data = json.loads(data_str)
-
-                    delta = chunk_data.get("choices", [{}])[0].get("delta", {})
-
-                    content_piece = delta.get("content") or ""
-
-                    if content_piece:
-
-                        full_text += content_piece
-
-                        yield {"type": "chunk", "text": content_piece}
-
-                except Exception:
-
-                    continue
-
-
-
-        yield {
-
-            "type": "result",
-
-            "data": {
-
-                "content": full_text,
-
-                "model": model_target,
-
-                "provider": "openrouter",
-
-                "sanitized": True,
-
-                "mode": "chat",
-
-            }
-
-        }
-
-    except Exception as exc:
-
-        yield {
-
-            "type": "error",
-
-            "message": f"Frontier Cloud connection error: {exc}"
-
-        }
-
-
-
+            messages.append({"role": role, "content": str(turn.get("content", ""))})
+    messages.append({"role": "user", "content": prompt})
+
+    resolved_model = (
+        model_target
+        or str(_load_box_settings().get("perfient_router_model") or PERFIENT_ROUTER_DEFAULT_MODEL).strip()
+    )
+    yield from perfient_router.stream(
+        messages,
+        model=resolved_model,
+        system_prompt=effective_sys,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        user_id=user_id,
+        apply_pii_sanitization=True,
+    )
 
 
 def _stream_chat_events(req: ChatRequest) -> Iterator[str]:
@@ -18337,11 +18372,19 @@ def _stream_chat_events(req: ChatRequest) -> Iterator[str]:
 
 
 
+    def on_chunk(text: str):
+
+        if text:
+
+            event_queue.put({"type": "chunk", "text": text})
+
+
+
     def worker():
 
         try:
 
-            result = _chat_impl(req, progress=progress)
+            result = _chat_impl(req, progress=progress, on_chunk=on_chunk)
 
             event_queue.put({"type": "result", "data": result})
 
@@ -18753,6 +18796,8 @@ from routers import (
 
     auth_router,
 
+    billing_router,
+
     chats_router,
 
 
@@ -18794,6 +18839,8 @@ from routers import (
 
 
 app.include_router(auth_router)
+
+app.include_router(billing_router)
 
 app.include_router(settings_router)
 
@@ -18857,8 +18904,13 @@ _default_watchdogs = (
     else "0"
 )
 ENABLE_APPLIANCE_WATCHDOGS = os.environ.get("ENABLE_APPLIANCE_WATCHDOGS", _default_watchdogs) == "1"
+_has_host_appliance_mounts = (
+    (not os.path.exists("/.dockerenv"))
+    or os.path.exists("/host-proc/1/ns/net")
+    or os.path.exists("/host-sys/class/net")
+)
 
-if ENABLE_APPLIANCE_WATCHDOGS:
+if ENABLE_APPLIANCE_WATCHDOGS and _has_host_appliance_mounts:
 
     # Start background network watchdog for cable-free wireless hotspot onboarding
 
@@ -18885,6 +18937,14 @@ if ENABLE_APPLIANCE_WATCHDOGS:
     except Exception as exc:
 
         logging.getLogger(__name__).warning(f"Could not start power watchdog: {exc}")
+
+elif ENABLE_APPLIANCE_WATCHDOGS:
+
+    logging.getLogger(__name__).warning(
+        "ENABLE_APPLIANCE_WATCHDOGS=1 is set, but host appliance mounts (/host-proc, /host-sys) are missing; "
+        "skipping network and power watchdogs. Start with '-f docker-compose.yml -f docker-compose.appliance.yml' "
+        "on Linux Perfient Box hardware."
+    )
 
 
 

@@ -21,7 +21,7 @@ If you discover a security vulnerability or potential execution boundary bypass 
 
 1. **Do not create a public GitHub issue.**
 2. Email full technical details, proof-of-concept steps, and affected version information to:
-   **[security@perfient.com](mailto:security@perfient.com)**
+   **[vignesh.selvaraj@perfient.com](mailto:vignesh.selvaraj@perfient.com)**
 3. If you wish to encrypt your disclosure, request our PGP public key in your initial outreach.
 
 ### What to Include:

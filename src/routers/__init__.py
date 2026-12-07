@@ -2,6 +2,7 @@
 Perfient Core OS Platform API Routers
 """
 from routers.auth import router as auth_router
+from routers.billing import router as billing_router
 from routers.chats import router as chats_router
 from routers.settings import router as settings_router
 from routers.system import router as system_router
@@ -22,6 +23,7 @@ from routers.watchdog import router as watchdog_router
 
 __all__ = [
     "auth_router",
+    "billing_router",
     "chats_router",
     "settings_router",
     "system_router",

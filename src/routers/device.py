@@ -20,12 +20,13 @@ import time
 from pathlib import Path
 import threading
 from typing import Any, Dict, List, Optional, Tuple, Union
+from urllib.parse import urlparse
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 import server
-from core.config import DATA_DIR, HOST_ROOT
+from core.config import DATA_DIR, HOST_ROOT, resolve_remote_access_config
 from routers.auth import get_current_session_user
 
 router = APIRouter(prefix="/api/device", tags=["device"])
@@ -547,7 +548,6 @@ def factory_reset_device(request: Request, user: str = Depends(get_current_sessi
         default_settings["device_access"] = False
         default_settings["ai_write_access"] = False
         default_settings["internet_access"] = False
-        default_settings["openrouter_api_key"] = ""
         default_settings["wifi_network"] = {}
         default_settings["network_routing"] = dict(server.DEFAULT_NETWORK_ROUTING)
         server._save_box_settings(default_settings)
@@ -581,15 +581,111 @@ class DeviceTunnelUpdateRequest(BaseModel):
     enabled: bool
 
 
-def _get_device_access_domains() -> Tuple[str, str]:
-    remote_domain = os.environ.get("PERFIENT_PUBLIC_BASE_URL", "").strip().rstrip("/")
-    if not remote_domain:
-        frp_subdomain = os.environ.get("FRP_SUBDOMAIN", "").strip()
-        app_domain = os.environ.get("PERFIENT_CUSTOM_APP_DOMAIN", "").strip().lstrip(".")
-        if frp_subdomain and app_domain:
-            remote_domain = f"https://{frp_subdomain}.{app_domain}"
+class DeviceRemoteAccessConfigRequest(BaseModel):
+    provider: str  # "own" or "perfient"
+    public_base_url: str = ""
+    frp_server_addr: str = ""
+    frp_server_port: int = 7000
+    frp_auth_token: str = ""
+    frp_subdomain: str = ""
+    frp_ssh_remote_port: int = 6000
+
+
+_SUBDOMAIN_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+
+
+def _get_device_access_domains(settings: Optional[dict] = None) -> Tuple[str, str]:
+    remote_domain = resolve_remote_access_config()["remote_domain"]
+    if not remote_domain and isinstance(settings, dict):
+        saved_cfg = settings.get("remote_access_config")
+        if isinstance(saved_cfg, dict):
+            saved_pub = str(saved_cfg.get("public_base_url") or "").strip().rstrip("/")
+            saved_sub = str(saved_cfg.get("frp_subdomain") or "").strip().lower()
+            if saved_pub or saved_sub:
+                remote_domain = resolve_remote_access_config(
+                    public_base_url=saved_pub,
+                    frp_subdomain=saved_sub,
+                )["remote_domain"]
     local_domain = os.environ.get("PERFIENT_LOCAL_DOMAIN", "http://localhost").strip().rstrip("/") or "http://localhost"
     return remote_domain, local_domain
+
+
+def _get_remote_access_summary(settings: Optional[dict] = None) -> Dict[str, Any]:
+    saved_cfg = settings.get("remote_access_config", {}) if isinstance(settings, dict) else {}
+    if not isinstance(saved_cfg, dict):
+        saved_cfg = {}
+
+    env_addr = os.environ.get("FRP_SERVER_ADDR", "").strip()
+    env_port = os.environ.get("FRP_SERVER_PORT", "7000").strip() or "7000"
+    env_sub = os.environ.get("FRP_SUBDOMAIN", "").strip()
+    env_ssh = os.environ.get("FRP_SSH_REMOTE_PORT", "6000").strip() or "6000"
+    env_pub = os.environ.get("PERFIENT_PUBLIC_BASE_URL", "").strip().rstrip("/")
+    env_tok = os.environ.get("FRP_AUTH_TOKEN", "").strip()
+
+    addr = str(saved_cfg.get("frp_server_addr") or env_addr).strip()
+    port_raw = saved_cfg.get("frp_server_port", env_port)
+    try:
+        port = int(port_raw)
+    except (TypeError, ValueError):
+        port = 7000
+    sub = str(saved_cfg.get("frp_subdomain") or env_sub).strip()
+    ssh_raw = saved_cfg.get("frp_ssh_remote_port", env_ssh)
+    try:
+        ssh_port = int(ssh_raw)
+    except (TypeError, ValueError):
+        ssh_port = 6000
+    pub = str(saved_cfg.get("public_base_url") or env_pub).strip().rstrip("/")
+    token_configured = bool(env_tok or saved_cfg.get("frp_auth_token_configured"))
+
+    provider = str(saved_cfg.get("provider") or "").strip().lower()
+    if not provider and addr:
+        provider = "own"
+    configured = bool(addr and (provider == "own" or not provider))
+
+    return {
+        "configured": configured,
+        "provider": provider,
+        "public_base_url": pub,
+        "frp_server_addr": addr,
+        "frp_server_port": port,
+        "frp_subdomain": sub,
+        "frp_ssh_remote_port": ssh_port,
+        "frp_auth_token_configured": token_configured,
+    }
+
+
+def _persist_remote_access_env(updates: Dict[str, str]) -> None:
+    """Apply remote access variables in-process and update an existing writable .env if present."""
+    clean_updates = {k: str(v).replace("\r", "").replace("\n", "").strip() for k, v in updates.items()}
+    for k, v in clean_updates.items():
+        os.environ[k] = v
+
+    repo_root = Path(__file__).resolve().parents[2]
+    for candidate in (repo_root / ".env", Path("/app/.env")):
+        if not candidate.is_file():
+            continue
+        try:
+            lines = candidate.read_text(encoding="utf-8").splitlines()
+            seen: set[str] = set()
+            new_lines: List[str] = []
+            for line in lines:
+                stripped = line.strip()
+                if not stripped or stripped.startswith("#") or "=" not in line:
+                    new_lines.append(line)
+                    continue
+                key = line.split("=", 1)[0].strip()
+                if key in clean_updates:
+                    new_lines.append(f"{key}={clean_updates[key]}")
+                    seen.add(key)
+                else:
+                    new_lines.append(line)
+            for key, val in clean_updates.items():
+                if key not in seen:
+                    new_lines.append(f"{key}={val}")
+            candidate.write_text("\n".join(new_lines).rstrip() + "\n", encoding="utf-8")
+            break
+        except OSError as exc:
+            logger.debug("Could not update %s: %s", candidate, exc)
 
 
 @router.get("/tunnel")
@@ -599,7 +695,8 @@ def get_device_tunnel_endpoint(user: str = Depends(get_current_session_user)):
     device_access = settings.get("device_access", True) is not False
     tunnel_info = server._get_device_access_tunnel_status()
     is_running = tunnel_info.get("tunnel_active", False)
-    remote_domain, local_domain = _get_device_access_domains()
+    remote_domain, local_domain = _get_device_access_domains(settings)
+    summary = _get_remote_access_summary(settings)
     return {
         "ok": True,
         "device_access": device_access,
@@ -607,6 +704,9 @@ def get_device_tunnel_endpoint(user: str = Depends(get_current_session_user)):
         "status": tunnel_info.get("status", "running" if is_running else "stopped"),
         "remote_domain": remote_domain,
         "local_domain": local_domain,
+        "remote_configured": summary["configured"],
+        "remote_provider": summary["provider"],
+        "remote_config": summary,
     }
 
 
@@ -617,7 +717,8 @@ def update_device_tunnel_endpoint(req: DeviceTunnelUpdateRequest, user: str = De
     settings["device_access"] = bool(req.enabled)
     server._save_box_settings(settings)
     res = server._apply_device_access_tunnel(bool(req.enabled))
-    remote_domain, local_domain = _get_device_access_domains()
+    remote_domain, local_domain = _get_device_access_domains(settings)
+    summary = _get_remote_access_summary(settings)
     return {
         "ok": True,
         "device_access": req.enabled,
@@ -625,7 +726,118 @@ def update_device_tunnel_endpoint(req: DeviceTunnelUpdateRequest, user: str = De
         "status": res.get("status", "running" if req.enabled else "stopped"),
         "remote_domain": remote_domain,
         "local_domain": local_domain,
+        "remote_configured": summary["configured"],
+        "remote_provider": summary["provider"],
+        "remote_config": summary,
         "message": "Remote access tunnel enabled." if req.enabled else "Remote access tunnel disabled. Device isolated to local network."
+    }
+
+
+@router.post("/tunnel/configure")
+def configure_device_tunnel_server(
+    req: DeviceRemoteAccessConfigRequest,
+    user: str = Depends(get_current_session_user),
+):
+    """Configure remote access using the user's own FRP server or request Perfient Server provisioning."""
+    provider = (req.provider or "").strip().lower()
+    if provider not in {"own", "custom", "perfient"}:
+        raise HTTPException(status_code=400, detail="Provider must be 'own' or 'perfient'.")
+
+    settings = server._load_box_settings()
+    if provider == "perfient":
+        settings["remote_access_config"] = {"provider": "perfient"}
+        server._save_box_settings(settings)
+        remote_domain, local_domain = _get_device_access_domains(settings)
+        summary = _get_remote_access_summary(settings)
+        return {
+            "ok": True,
+            "provider": "perfient",
+            "remote_configured": False,
+            "contact_required": True,
+            "remote_domain": remote_domain,
+            "local_domain": local_domain,
+            "remote_provider": "perfient",
+            "remote_config": summary,
+            "message": "Perfient Server remote access is managed by Perfient. Please contact the Perfient team to provision your managed tunnel credentials.",
+        }
+
+    addr = (req.frp_server_addr or "").strip()
+    if not addr:
+        raise HTTPException(status_code=400, detail="FRP server address is required for Own Server setup.")
+    if not (1 <= int(req.frp_server_port) <= 65535):
+        raise HTTPException(status_code=400, detail="FRP server port must be between 1 and 65535.")
+    if not (1 <= int(req.frp_ssh_remote_port) <= 65535):
+        raise HTTPException(status_code=400, detail="FRP SSH remote port must be between 1 and 65535.")
+
+    existing_token = os.environ.get("FRP_AUTH_TOKEN", "").strip()
+    existing_cfg = settings.get("remote_access_config") if isinstance(settings.get("remote_access_config"), dict) else {}
+    token = (req.frp_auth_token or "").strip() or existing_token
+    if not token and not existing_cfg.get("frp_auth_token_configured"):
+        raise HTTPException(status_code=400, detail="FRP auth token is required for Own Server setup.")
+
+    pub_url = (req.public_base_url or "").strip().rstrip("/")
+    if pub_url:
+        parsed_pub = urlparse(pub_url)
+        if parsed_pub.scheme not in {"http", "https"} or not parsed_pub.netloc:
+            raise HTTPException(status_code=400, detail="Public base URL must be a valid http:// or https:// URL.")
+
+    subdomain = (req.frp_subdomain or "").strip().lower()
+    if subdomain and not _SUBDOMAIN_LABEL_RE.fullmatch(subdomain):
+        raise HTTPException(status_code=400, detail="Subdomain may only contain lowercase letters, digits, and hyphens.")
+
+    if not subdomain and pub_url:
+        host = (urlparse(pub_url).hostname or "").strip().lower()
+        base_dom = resolve_remote_access_config()["custom_app_domain"]
+        if host and base_dom and host.endswith(f".{base_dom}"):
+            prefix = host[: -len(base_dom) - 1]
+            if "." not in prefix and _SUBDOMAIN_LABEL_RE.fullmatch(prefix):
+                subdomain = prefix
+
+    resolved = resolve_remote_access_config(
+        public_base_url=pub_url,
+        frp_subdomain=subdomain,
+    )
+    effective_public_url = resolved["remote_domain"] or pub_url
+
+    settings["remote_access_config"] = {
+        "provider": "own",
+        "public_base_url": effective_public_url,
+        "frp_server_addr": addr,
+        "frp_server_port": int(req.frp_server_port),
+        "frp_subdomain": subdomain,
+        "frp_ssh_remote_port": int(req.frp_ssh_remote_port),
+        "frp_auth_token_configured": True,
+    }
+    settings["device_access"] = True
+    server._save_box_settings(settings)
+
+    env_updates = {
+        "PERFIENT_PUBLIC_BASE_URL": effective_public_url,
+        "FRP_SERVER_ADDR": addr,
+        "FRP_SERVER_PORT": str(int(req.frp_server_port)),
+        "FRP_SUBDOMAIN": subdomain,
+        "FRP_SSH_REMOTE_PORT": str(int(req.frp_ssh_remote_port)),
+    }
+    if token:
+        env_updates["FRP_AUTH_TOKEN"] = token
+    _persist_remote_access_env(env_updates)
+
+    tunnel_res = server._apply_device_access_tunnel(True)
+    remote_domain, local_domain = _get_device_access_domains(settings)
+    summary = _get_remote_access_summary(settings)
+    return {
+        "ok": True,
+        "provider": "own",
+        "device_access": True,
+        "remote_configured": True,
+        "contact_required": False,
+        "tunnel_active": tunnel_res.get("tunnel_active", True),
+        "status": tunnel_res.get("status", "running"),
+        "remote_domain": remote_domain,
+        "local_domain": local_domain,
+        "remote_provider": "own",
+        "remote_config": summary,
+        "message": "Own remote server configuration saved and tunnel enabled.",
     }
 
 
@@ -821,6 +1033,21 @@ def _is_in_isolated_container_netns() -> bool:
     except Exception:
         return True
     return True
+
+
+def _has_host_appliance_mounts() -> bool:
+    """Return True when running natively or inside an appliance container with host mounts."""
+    if not os.path.exists("/.dockerenv"):
+        return True
+    return any(
+        os.path.exists(p)
+        for p in (
+            "/host-proc/1/ns/net",
+            "/host-sys/class/net",
+            "/host-proc/1/root/sys/class/net",
+            f"{HOST_ROOT}/sys/class/net",
+        )
+    )
 
 
 def _is_virtual_interface(ifname: str, net_dir: Optional[str] = None) -> bool:
@@ -1367,6 +1594,11 @@ def _get_network_info():
         or host_profiles
         or netplan_wifis
     )
+    if not has_wifi_hw:
+        try:
+            has_wifi_hw = bool(_find_wifi_interface(allow_fallback=False))
+        except TypeError:
+            pass
 
     return {
         "hostname": hostname,
@@ -1680,6 +1912,17 @@ def _scan_wifi_networks_internal():
                 "errors": scan_errors,
             }
         else:
+            if not has_wifi_hw and os.path.exists("/.dockerenv") and not _has_host_appliance_mounts():
+                return {
+                    "status": "warning",
+                    "is_wifi_supported": False,
+                    "networks": [],
+                    "message": (
+                        "Host Wi-Fi hardware is not accessible from this container "
+                        "(missing /host-sys and /host-proc mounts). On Linux Perfient Box hardware, "
+                        "start with '-f docker-compose.yml -f docker-compose.appliance.yml'."
+                    ),
+                }
             return {
                 "status": "success",
                 "is_wifi_supported": has_wifi_hw,
@@ -1778,7 +2021,7 @@ def _get_core_docker_image() -> Optional[str]:
     return None
 
 
-def _find_wifi_interface() -> Optional[str]:
+def _find_wifi_interface(allow_fallback: bool = True) -> Optional[str]:
     """Find the Wi-Fi 6E/wireless interface name on host."""
     # 1. Inspect host sysfs network class directory first (fast, zero-overhead)
     nd = _get_host_sys_net_dir()
@@ -1804,7 +2047,7 @@ def _find_wifi_interface() -> Optional[str]:
     except Exception:
         pass
 
-    return "wlan0"
+    return "wlan0" if allow_fallback else None
 
 
 def _is_hotspot_broadcasting(iface: Optional[str] = None) -> bool:
@@ -2435,7 +2678,6 @@ fi
                         if (
                             "AP-ENABLED" in logs
                             or "mode=AP" in logs
-                            or "Successfully initialized wpa_supplicant" in logs
                             or (rc_iw == 0 and "type AP" in out_iw)
                             or _is_hotspot_broadcasting(iface)
                         ):
@@ -4194,6 +4436,13 @@ def start_network_watchdog():
     """Start background watchdog thread that monitors network and triggers setup hotspot when offline."""
     global _WATCHDOG_STARTED
     if _WATCHDOG_STARTED:
+        return
+    if os.path.exists("/.dockerenv") and not _has_host_appliance_mounts():
+        logger.warning(
+            "Skipping hardware network/hotspot watchdog: container is missing host appliance mounts "
+            "(/host-proc, /host-sys). On Linux Perfient Box hardware, start with "
+            "'-f docker-compose.yml -f docker-compose.appliance.yml'."
+        )
         return
     _WATCHDOG_STARTED = True
 

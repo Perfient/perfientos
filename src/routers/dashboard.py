@@ -19,20 +19,28 @@ router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
 @router.get("/overview")
 def get_dashboard_overview() -> dict[str, Any]:
     """Provide aggregated real-time metrics for the PerfientOS Dashboard."""
-    # 1. Agents overview
+    # 1. Agents overview — only installed, non-app agents ready for chat
     try:
+        from core.runtime_manager import enrich_agent_runtime_fields
+        from routers.system import _snapshot_docker_containers
+
         agents_map = server.load_agents()
-        active_agents = [
-            {
+        snap = _snapshot_docker_containers()
+        active_agents = []
+        for a in agents_map.values():
+            if a.get("source_app"):
+                continue
+            rt_fields = enrich_agent_runtime_fields(a, snap)
+            if rt_fields.get("agent_category") != "installed":
+                continue
+            active_agents.append({
                 "id": a.get("id"),
                 "name": a.get("name"),
                 "description": a.get("description"),
                 "icon": server.resolve_agent_icon(a.get("icon"), default="🤖"),
                 "skills_count": len(a.get("skills", [])),
-                "status": "ready",
-            }
-            for a in agents_map.values()
-        ]
+                "status": rt_fields.get("service_status") or "ready",
+            })
     except Exception:
         active_agents = []
 

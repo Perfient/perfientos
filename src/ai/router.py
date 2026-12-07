@@ -6,16 +6,18 @@ from __future__ import annotations
 import logging
 import os
 
+from ai.byok_keys import byok_key_store
+from ai.model_registry import model_registry
 from ai.providers.base import BaseModelProvider
 from ai.providers.openai_compatible import OpenAICompatibleProvider
-from ai.providers.openrouter import OpenRouterProvider
+from ai.providers.perfient_router import PerfientRouterProvider
 from core.config import (
     CHAT_MODEL_NAME,
     GEMMA_LOGIC_MODEL,
     INFERENCE_BASE_URL,
     INFERENCE_ENGINE,
     LOCAL_ROUTER_MODEL,
-    OPENROUTER_DEFAULT_MODEL,
+    PERFIENT_ROUTER_DEFAULT_MODEL,
     QWEN_CODER_MODEL,
     QWEN_VL_MODEL,
 )
@@ -27,7 +29,7 @@ _LOCAL_ENGINE_PRIORITY = ("llama-cpp", "lemonade", "ollama", "vllm")
 
 
 class ModelRouter:
-    """Manages available model providers and routes queries across user-installed engines."""
+    """Manages available model providers and routes queries across local engines and Perfient Router."""
 
     def __init__(self):
         from inference.lemonade import LemonadeProvider
@@ -52,11 +54,10 @@ class ModelRouter:
     def _init_configured_providers(self) -> None:
         try:
             settings = load_settings()
-            openrouter_key = settings.get("openrouter_api_key", "").strip()
-            if openrouter_key:
-                self._providers["openrouter"] = OpenRouterProvider(api_key=openrouter_key)
+            default_model = str(settings.get("perfient_router_model") or PERFIENT_ROUTER_DEFAULT_MODEL).strip()
+            self._providers["perfient-router"] = PerfientRouterProvider(default_model=default_model)
         except Exception:
-            logger.warning("Could not load configured providers from settings")
+            logger.warning("Could not initialize Perfient Router provider")
 
     def register_provider(self, name: str, provider: BaseModelProvider) -> None:
         self._providers[name] = provider
@@ -102,23 +103,22 @@ class ModelRouter:
     def resolve_model(self, requested_model: str | None, task: str = "chat") -> tuple[BaseModelProvider, str]:
         """Resolve the target provider and physical model name based on task and user settings."""
         settings = load_settings()
-        req = (requested_model or "").lower().strip()
+        raw_req = (requested_model or "").strip()
+        req = raw_req.lower()
 
-        # Explicit provider hint (e.g. "llama-cpp", "ollama", "vllm", "lemonade")
-        if req in self._providers and req != "openrouter":
+        if req in self._providers and req != "perfient-router":
             return self._providers[req], CHAT_MODEL_NAME
 
-        # Frontier cloud model request
-        if req.startswith(("anthropic/", "openai/", "meta-llama/", "google/", "openrouter/")) or req in {"frontier", "cloud"}:
-            openrouter_key = settings.get("openrouter_api_key", "").strip()
-            if openrouter_key:
-                provider = self._providers.get("openrouter") or OpenRouterProvider(api_key=openrouter_key)
-                target_model = (
-                    requested_model
-                    if requested_model not in {"frontier", "cloud"}
-                    else settings.get("openrouter_model", OPENROUTER_DEFAULT_MODEL)
-                )
-                return provider, target_model
+        is_byok = byok_key_store.parse_byok_model(raw_req) is not None
+        is_router = model_registry.is_router_model(raw_req)
+        if is_byok or is_router or req in {"perfient-router", "frontier", "cloud"}:
+            provider = self._providers.get("perfient-router") or PerfientRouterProvider()
+            target_model = (
+                raw_req
+                if (is_byok or is_router)
+                else str(settings.get("perfient_router_model") or PERFIENT_ROUTER_DEFAULT_MODEL).strip()
+            )
+            return provider, target_model
 
         provider = self.get_active_local_provider()
 
@@ -136,7 +136,7 @@ class ModelRouter:
                 return provider, QWEN_CODER_MODEL
             return provider, CHAT_MODEL_NAME
 
-        return provider, requested_model or CHAT_MODEL_NAME
+        return provider, raw_req or CHAT_MODEL_NAME
 
 
 # Global singleton instance

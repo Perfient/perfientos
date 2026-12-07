@@ -13,10 +13,10 @@ services:
       - "127.0.0.1:${LEMONADE_HOST_PORT:-13305}:13305"
     environment:
       - LEMONADE_THREADS=8
-      - LEMONADE_LLAMA_ARGS=--batch-size 256 --ubatch-size 64 --ctx-size 65536 --flash-attn
-      - LLAMA_ARG_BATCH=256
-      - LLAMA_ARG_UBATCH=64
-      - LLAMA_ARG_CTX_SIZE=65536
+      - LEMONADE_LLAMA_ARGS=--batch-size 1024 --ubatch-size 512 --ctx-size 16384 --flash-attn --cache-type-k q8_0 --cache-type-v q8_0
+      - LLAMA_ARG_BATCH=${LEMONADE_BATCH_SIZE:-1024}
+      - LLAMA_ARG_UBATCH=${LEMONADE_UBATCH_SIZE:-512}
+      - LLAMA_ARG_CTX_SIZE=${LEMONADE_CTX_SIZE:-16384}
       - LLAMA_ARG_FLASH_ATTN=1
     volumes:
       - lemonade-cache:/opt/lemonade/.cache/huggingface

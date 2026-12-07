@@ -510,7 +510,7 @@
 
 
 
-                            <select id="frontier-model-select" class="composer-select frontier-select" aria-label="AI Model" title="Select Local AI or Privacy-First Frontier Cloud Model">
+                            <select id="frontier-model-select" class="composer-select frontier-select" aria-label="AI Model" title="Select Local AI or Privacy-First Cloud Model">
 
 
 
@@ -546,19 +546,16 @@
 
 
 
-                                <optgroup label="🌐 Frontier Cloud" id="frontier-cloud-optgroup">
-
-
-
-                                    <option value="__configure_openrouter__">⚙️ Configure OpenRouter in Settings to use frontier models…</option>
-
-
-
+                                <optgroup label="🇪🇺 Perfient Router (EU Cloud)" id="frontier-cloud-optgroup">
+                                    <option value="perfient/mistral-small-eu-free">Mistral Small (EU Free) · EU-Hosted · Free</option>
                                 </optgroup>
-
-
-
+                                <optgroup label="🔑 Your Own API Keys (BYOK)" id="byok-cloud-optgroup"></optgroup>
                             </select>
+                            <div class="model-meta-strip" id="chat-model-badges" aria-live="polite"></div>
+                            <button type="button" id="chat-credit-pill" class="credit-balance-pill" title="View credits or buy more">
+                                <span id="chat-credit-balance-text">Credits: —</span>
+                                <span class="credit-buy-tag">Buy Credits</span>
+                            </button>
 
 
 
@@ -1269,7 +1266,7 @@ Type any command or use the input prompt below. Press Enter to run.</pre>
 
 
 
-                            <select id="code-frontier-model-select" class="composer-select frontier-select" aria-label="AI Model" title="Select Local AI or Privacy-First Frontier Cloud Model">
+                            <select id="code-frontier-model-select" class="composer-select frontier-select" aria-label="AI Model" title="Select Local AI or Privacy-First Cloud Model">
 
 
 
@@ -1305,19 +1302,16 @@ Type any command or use the input prompt below. Press Enter to run.</pre>
 
 
 
-                                <optgroup label="🌐 Frontier Cloud" id="code-frontier-cloud-optgroup">
-
-
-
-                                    <option value="__configure_openrouter__">⚙️ Configure OpenRouter in Settings to use frontier models…</option>
-
-
-
+                                <optgroup label="🇪🇺 Perfient Router (EU Cloud)" id="code-frontier-cloud-optgroup">
+                                    <option value="perfient/mistral-small-eu-free">Mistral Small (EU Free) · EU-Hosted · Free</option>
                                 </optgroup>
-
-
-
+                                <optgroup label="🔑 Your Own API Keys (BYOK)" id="code-byok-cloud-optgroup"></optgroup>
                             </select>
+                            <div class="model-meta-strip" id="code-model-badges" aria-live="polite"></div>
+                            <button type="button" id="code-credit-pill" class="credit-balance-pill" title="View credits or buy more">
+                                <span id="code-credit-balance-text">Credits: —</span>
+                                <span class="credit-buy-tag">Buy Credits</span>
+                            </button>
 
 
 
@@ -5614,7 +5608,7 @@ Type any command or use the input prompt below. Press Enter to run.</pre>
 
 
 
-                        <button class="settings-tab" id="settings-frontier-tab" type="button" role="tab" aria-selected="false" aria-controls="settings-frontier-panel">Frontier models</button>
+                        <button class="settings-tab" id="settings-frontier-tab" type="button" role="tab" aria-selected="false" aria-controls="settings-frontier-panel">Cloud models</button>
 
 
 
@@ -5982,7 +5976,7 @@ Type any command or use the input prompt below. Press Enter to run.</pre>
 
 
 
-                        <div id="device-access-info-row" style="font-size: 12px; color: var(--muted); padding-top: 8px; border-top: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between;">
+                        <div id="device-access-info-row" style="font-size: 12px; color: var(--muted); padding-top: 8px; border-top: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
 
 
 
@@ -5990,7 +5984,7 @@ Type any command or use the input prompt below. Press Enter to run.</pre>
 
 
 
-                            <div style="display:flex; align-items:center; gap:6px;">
+                            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
 
 
 
@@ -6002,10 +5996,69 @@ Type any command or use the input prompt below. Press Enter to run.</pre>
 
 
 
+                                <button id="device-access-configure-btn" type="button" class="secondary-button" style="font-size:11px; padding:3px 10px;">Configure Remote Server</button>
+
+
+
                             </div>
 
 
 
+                        </div>
+
+
+
+                        <div id="device-access-setup-box" style="display:none; margin-top: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); font-size: 12px;">
+                            <div style="font-weight: 600; margin-bottom: 8px; color: var(--ink);">Configure Remote Server Access</div>
+                            <div style="display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 10px;">
+                                <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer;">
+                                    <input type="radio" name="device-access-provider" value="own" checked />
+                                    <span>Own Server (Self-Hosted FRP)</span>
+                                </label>
+                                <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer;">
+                                    <input type="radio" name="device-access-provider" value="perfient" />
+                                    <span>Perfient Server (Managed)</span>
+                                </label>
+                            </div>
+
+                            <div id="device-access-own-fields" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px;">
+                                <label style="display:flex; flex-direction:column; gap:4px;">
+                                    <span style="color:var(--muted);">Public Base URL</span>
+                                    <input id="da-public-url" type="url" placeholder="https://mybox.example.com" />
+                                </label>
+                                <label style="display:flex; flex-direction:column; gap:4px;">
+                                    <span style="color:var(--muted);">FRP Server Address *</span>
+                                    <input id="da-frp-addr" type="text" placeholder="frp.example.com" />
+                                </label>
+                                <label style="display:flex; flex-direction:column; gap:4px;">
+                                    <span style="color:var(--muted);">FRP Server Port</span>
+                                    <input id="da-frp-port" type="number" value="7000" min="1" max="65535" />
+                                </label>
+                                <label style="display:flex; flex-direction:column; gap:4px;">
+                                    <span style="color:var(--muted);">FRP Auth Token *</span>
+                                    <input id="da-frp-token" type="password" placeholder="Enter shared FRP auth token" />
+                                </label>
+                                <label style="display:flex; flex-direction:column; gap:4px;">
+                                    <span style="color:var(--muted);">FRP Subdomain (Optional)</span>
+                                    <input id="da-frp-subdomain" type="text" placeholder="mybox" />
+                                </label>
+                                <label style="display:flex; flex-direction:column; gap:4px;">
+                                    <span style="color:var(--muted);">FRP SSH Remote Port</span>
+                                    <input id="da-frp-ssh-port" type="number" value="6000" min="1" max="65535" />
+                                </label>
+                                <div style="grid-column: 1 / -1; display:flex; align-items:center; gap:8px; margin-top:4px;">
+                                    <button id="da-save-own-btn" type="button" class="primary-button" style="font-size:12px; padding:6px 12px;">Save &amp; Enable Remote Access</button>
+                                </div>
+                            </div>
+
+                            <div id="device-access-perfient-notice" style="display:none; padding: 10px 12px; border-radius: 6px; background: var(--soft); border: 1px solid var(--line);">
+                                <p style="margin: 0 0 8px 0; color: var(--ink);">
+                                    <strong>Perfient Managed Server:</strong> Managed remote tunnel provisioning under <code>box.perfient.com</code> requires box registration with Perfient. Please contact the Perfient team to obtain your managed server credentials and subdomain.
+                                </p>
+                                <button id="da-select-perfient-btn" type="button" class="secondary-button" style="font-size:12px; padding:5px 12px;">Select Perfient Server</button>
+                            </div>
+
+                            <div id="device-access-config-notice" style="margin-top: 8px; color: var(--muted);"></div>
                         </div>
 
 
@@ -8995,144 +9048,78 @@ Type any command or use the input prompt below. Press Enter to run.</pre>
 
 
             <section class="settings-panel" id="settings-frontier-panel" role="tabpanel" aria-labelledby="settings-frontier-tab" hidden>
+                <p class="connection-intro">Route cloud requests through the EU-compliant <strong>Perfient Router</strong> (Mistral EU, Scaleway EU, Azure EU, Vertex EU, or self-hosted vLLM) with Zero Data Retention and local PII scrubbing, or attach your own personal API keys (OpenAI, Anthropic Claude, Google Gemini, Mistral, or Custom OpenAI-Compatible).</p>
 
-
-
-                <p class="connection-intro">Use frontier AI models (such as Claude 3.5 Sonnet, GPT-4o, Gemini 2.0, Llama 3.3) on-demand while keeping your personal data sovereign. Raw files and documents are processed locally on this box, sensitive identifiers (emails, phone numbers, credit cards, SSNs, IPs) are stripped locally, and only sanitized context reaches OpenRouter cloud nodes over an encrypted connection.</p>
-
-
-
-                <div class="connection-grid">
-
-
-
-                    <label class="connection-field">
-
-
-
-                        <span>OpenRouter API key</span>
-
-
-
-                        <div class="connection-control">
-
-
-
-                            <input id="frontier-api-key" type="password" placeholder="sk-or-v1-..." autocomplete="off" />
-
-
-
-                            <button type="button" id="frontier-reveal-key">Reveal</button>
-
-
-
+                <div class="cloud-connect-card" id="cloud-connect-card">
+                    <div class="cloud-connect-header">
+                        <div>
+                            <div class="cloud-connect-title-row">
+                                <strong>Perfient Cloud</strong>
+                                <span class="cloud-connect-badge" id="cloud-connect-badge">Not connected</span>
+                            </div>
+                            <div class="cloud-connect-meta" id="cloud-connect-meta">Opt-in only. No cloud account is created and no external requests leave this box until you click Connect.</div>
                         </div>
-
-
-
-                        <small class="connection-help">Your API key is securely saved on this box and never exposed to the public. Leave as •••••••• to keep the current key.</small>
-
-
-
-                    </label>
-
-
-
-                    <label class="connection-field">
-
-
-
-                        <span>Default frontier model</span>
-
-
-
-                        <div class="connection-control">
-
-
-
-                            <input id="frontier-default-model" placeholder="anthropic/claude-3.5-sonnet" list="frontier-models-datalist" />
-
-
-
-                            <datalist id="frontier-models-datalist">
-
-
-
-                                <option value="anthropic/claude-3.5-sonnet">Claude 3.5 Sonnet</option>
-
-
-
-                                <option value="openai/gpt-4o">GPT-4o</option>
-
-
-
-                                <option value="google/gemini-2.0-flash-001">Gemini 2.0 Flash</option>
-
-
-
-                                <option value="meta-llama/llama-3.3-70b-instruct">Llama 3.3 70B</option>
-
-
-
-                                <option value="deepseek/deepseek-chat">DeepSeek V3</option>
-
-
-
-                            </datalist>
-
-
-
+                        <div class="cloud-connect-actions">
+                            <button type="button" class="cloud-connect-btn" id="cloud-connect-btn">Connect to Perfient Cloud</button>
+                            <button type="button" class="cloud-disconnect-btn" id="cloud-disconnect-btn" hidden>Disconnect</button>
                         </div>
-
-
-
-                        <small class="connection-help">Any model supported by OpenRouter (e.g. <code>anthropic/claude-3.5-sonnet</code>, <code>openai/gpt-4o</code>, <code>google/gemini-2.0-flash-001</code>).</small>
-
-
-
-                    </label>
-
-
-
-                    <div class="connection-field">
-
-
-
-                        <span>Routing conduit status</span>
-
-
-
-                        <div class="connection-control">
-
-
-
-                            <input id="frontier-status" readonly value="Checking status…" />
-
-
-
-                        </div>
-
-
-
-                        <small class="connection-help">Select between <strong>Local AI</strong> and <strong>Frontier Cloud</strong> anytime from the dropdown next to the chat input.</small>
-
-
-
                     </div>
-
-
-
-                    <div class="connection-notice" id="frontier-notice" role="status" aria-live="polite"></div>
-
-
-
+                    <details class="cloud-advanced-details">
+                        <summary>Advanced: Custom Perfient Cloud Server URL</summary>
+                        <div class="cloud-advanced-row">
+                            <input type="url" id="cloud-custom-url" placeholder="https://router.perfient.com" />
+                        </div>
+                    </details>
                 </div>
 
+                <div class="router-credits-card">
+                    <div class="router-credits-header">
+                        <div>
+                            <div class="router-credits-label">Prepaid Non-Expiring Credits</div>
+                            <div class="router-credits-balance" id="settings-credit-balance">—</div>
+                        </div>
+                        <button type="button" class="router-refresh-btn" id="refresh-credits-btn">Refresh</button>
+                    </div>
+                    <div class="credit-packs-grid" id="credit-packs-grid">
+                        <div class="credit-pack-empty">Loading credit packs…</div>
+                    </div>
+                    <details class="credit-ledger-details">
+                        <summary>Recent Credit Ledger</summary>
+                        <div class="credit-ledger-wrap">
+                            <table class="credit-ledger-table">
+                                <thead><tr><th>Reason</th><th>Delta</th><th>Order / Request</th><th>Date</th></tr></thead>
+                                <tbody id="credit-ledger-body"><tr><td colspan="4">No transactions yet.</td></tr></tbody>
+                            </table>
+                        </div>
+                    </details>
+                </div>
 
+                <div class="connection-grid" style="margin-top: 14px;">
+                    <label class="connection-field">
+                        <span>Default Perfient Router model</span>
+                        <div class="connection-control">
+                            <select id="frontier-default-model"></select>
+                        </div>
+                        <small class="connection-help">Used as the cloud fallback when local inference is unavailable. Free EU models cost 0 credits (subject to per-user rate limits).</small>
+                    </label>
+                    <div class="connection-field">
+                        <span>EU Router status</span>
+                        <div class="connection-control">
+                            <input id="frontier-status" readonly value="Checking status…" />
+                        </div>
+                    </div>
+                    <div class="connection-notice" id="frontier-notice" role="status" aria-live="polite"></div>
+                </div>
 
+                <div class="byok-section">
+                    <h3 class="connection-separator">Your Own API Keys (BYOK)</h3>
+                    <p class="connection-help" style="margin-bottom: 10px;">Use your own API key from OpenAI, Anthropic Claude, Google Gemini, Mistral AI, or a custom OpenAI-compatible server. Keys are encrypted at rest and routed directly at 0 Perfient credit cost.</p>
+                    <div class="byok-providers-list" id="byok-providers-list">
+                        <div class="credit-pack-empty">Loading providers…</div>
+                    </div>
+                    <div class="connection-notice" id="byok-notice" role="status" aria-live="polite"></div>
+                </div>
             </section>
-
-
 
             <section class="settings-panel" id="settings-connection-panel" role="tabpanel" aria-labelledby="settings-connection-tab" hidden>
 
@@ -10588,13 +10575,13 @@ Type any command or use the input prompt below. Press Enter to run.</pre>
 
     <script src="/js/photos.js"></script>
 
-    <script src="/js/hub.js?v=2.8.7-workflow-spec-download"></script>
+    <script src="/js/hub.js?v=2.9.0-runtime-agents"></script>
 
-    <script src="/js/settings.js?v=2.8.9-hotspot-timeout"></script>
+    <script src="/js/settings.js?v=2.9.0-i18n"></script>
 
-    <script src="/js/chat.js"></script>
+    <script src="/js/chat.js?v=2.9.0-markdown-tz"></script>
 
-    <script src="/js/code_studio.js"></script>
+    <script src="/js/code_studio.js?v=2.9.0-tz"></script>
 
     <script src="/js/dashboard.js"></script>
 

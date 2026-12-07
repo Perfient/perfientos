@@ -126,7 +126,7 @@ storage:
 models:
   chat:
     - default                # Default local model (OpenAI-compatible / Qwen2.5-VL)
-    - openrouter/*           # Cloud frontier models via OpenRouter
+    - perfient/*           # Cloud frontier models via Perfient Router
   embeddings:
     - default                # Local embedding model (nomic-embed-text-v1.5-GGUF)
 
@@ -163,8 +163,12 @@ sdk = get_sdk("<app-id>")
 ### 5.2. AI Inference Service (`sdk.ai`)
 - **`sdk.ai.post_lemonade(payload: dict, stream: bool = False, timeout: int = 120) -> requests.Response`**  
   Dispatches a direct completion/embedding payload to the local Lemonade runtime (port 13305) with candidate failover.
-- **`sdk.ai.stream_openrouter(prompt: str, model_target: str = "", conversation_history: list[dict] | None = None, system_prompt: str | None = None, temperature: float = 0.3, max_tokens: int = 4096, api_key: str = "") -> Iterator[dict]`**  
-  Streams completions from OpenRouter cloud frontier models. Automatically performs **local client-side PII sanitization** (redacts emails, credit cards, phones, and SSNs before sending).
+- **`sdk.ai.stream_router(prompt: str, model_target: str = "", conversation_history: list[dict] | None = None, system_prompt: str | None = None, temperature: float = 0.3, max_tokens: int = 4096, user_id: str = "admin") -> Iterator[dict[str, Any]]`**  
+  Streams completions from EU-compliant Perfient Router models. Yields event dicts (`{"type": "chunk", "text": "..."}`, `"usage"`, `"result"`, `"error"`). Automatically performs **local client-side PII sanitization** (redacts emails, credit cards, phones, and SSNs before sending).
+- **`sdk.ai.complete(prompt: str, system_prompt: str = "", model: str = "", max_tokens: int = 1024, temperature: float = 0.2, user_id: str = "admin") -> str`**  
+  Sends a chat completion prompt to local inference with automatic Perfient Router EU cloud fallback.
+- **`sdk.ai.generate_embeddings(text: str, model: str = "") -> List[float]`**  
+  Generates a vector embedding via the local Lemonade embedding model (port 13305).
 - **`sdk.ai.sanitize_pii(text: str) -> str`**  
   Utility function to scrub sensitive identifiers locally.
 
@@ -182,10 +186,10 @@ sdk = get_sdk("<app-id>")
 ### 5.5. Settings Service (`sdk.settings`)
 - **`sdk.settings.get(key: str, default: Any = None) -> Any`**  
   Reads a system or box-level setting securely.
-- **`sdk.settings.get_openrouter_api_key() -> str`**  
-  Retrieves the configured OpenRouter API key.
-- **`sdk.settings.get_openrouter_model() -> str`**  
-  Retrieves the configured default OpenRouter model identifier.
+- **`sdk.settings.is_perfient_router_configured() -> bool`**  
+  Checks whether Perfient Router EU providers are configured.
+- **`sdk.settings.get_perfient_router_model() -> str`**  
+  Retrieves the configured default Perfient Router model slug.
 
 ---
 
@@ -221,11 +225,14 @@ client = PerfientClient(base_url="http://127.0.0.1:8081", api_key="your-api-key"
 
 ---
 
-## 7. App Routing, Discovery & Mount Endpoints
+## 7. App Routing, Discovery, Runtime & Frontend Rules
 
 When an app package is installed and enabled:
-1. **Frontend UI:** Mounted at `/apps/<app-id>/`. The user opens `http://<perfient-host>:8081/apps/<app-id>/` to access the interface.
-2. **Backend API:** All routes declared in `backend/router.py` are mounted directly under the FastAPI server (typically with prefix `/api/<app-id>`).
+1. **Frontend UI:** Mounted at `/apps/<app-id>/` (with trailing slash). Clicking **Open** in App Hub launches `/apps/<app-id>/` in a new tab when `frontend/index.html` is present.
+   - Always call backend endpoints using root-relative URLs (`/api/<app-id>/...`) with `credentials: "same-origin"` (never hardcode `http://localhost:8081` or external hostnames).
+   - Keep `frontend/` self-contained and offline-capable: use relative asset paths (`./style.css`, `./app.js`, or inline styles/scripts) and avoid external CDN dependencies so the app works offline and behind reverse proxies or tunnels.
+2. **Backend API & Python Runtime:** All routes declared in `backend/router.py` are mounted directly under the FastAPI server with prefix `/api/<app-id>`. Validate user sessions via `sdk.auth.require_user(request)`.
+   - In-process apps run inside the Core OS Python 3.11+ environment, which pre-installs Python stdlib (`sqlite3`, `decimal`, `contextlib`, etc.) plus `fastapi`, `uvicorn`, `pydantic`, `requests`, `httpx`, `PyYAML`, `aiohttp`, `beautifulsoup4`, `Pillow`, `pypdf`, `cryptography`, and `passlib`. No automatic `pip install` runs during `.zip` import; do not import unlisted third-party packages unless using a `docker-compose.yml` container runtime.
 3. **Container Sandbox:** If `docker-compose.yml` is declared in `entrypoints.compose`, PerfientOS runs `docker compose up -d` in the app directory and monitors container health.
 
 ---
@@ -255,6 +262,10 @@ References to any of the following paths or traversal patterns will result in im
 ### 8.4. Prohibited Modules
 | `ctypes` | Low-level memory access via ctypes is prohibited in App Hub packages |
 | `pty` | PTY spawning is prohibited |
+
+### 8.5. Prohibited Subprocess Execution
+- `os.system(...)`: Direct shell execution is blocked.
+- `subprocess.Popen / run / call / check_output(..., shell=True)`: Using `shell=True` is blocked; use parameterized argument lists or SDK APIs instead.
 
 ---
 
@@ -293,6 +304,7 @@ Here is an end-to-end, security-compliant implementation of a modular app:
 Smart Notes backend router.
 Mounted dynamically at /api/smart-notes.
 """
+from contextlib import contextmanager
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from core.sdk import get_sdk
@@ -304,11 +316,24 @@ class NoteCreate(BaseModel):
     title: str
     content: str
 
+@contextmanager
+def database_connection():
+    conn = sdk.database.get_connection()
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
 def init_db():
-    with sdk.database.get_connection() as conn:
+    with database_connection() as conn:
         conn.execute("""
             CREATE TABLE IF NOT EXISTS notes (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id TEXT NOT NULL,
                 title TEXT NOT NULL,
                 content TEXT NOT NULL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -320,8 +345,11 @@ init_db()
 @router.get("/notes")
 async def list_notes(request: Request):
     user = sdk.auth.require_user(request)
-    with sdk.database.get_connection() as conn:
-        rows = conn.execute("SELECT id, title, content, created_at FROM notes ORDER BY id DESC").fetchall()
+    with database_connection() as conn:
+        rows = conn.execute(
+            "SELECT id, title, content, created_at FROM notes WHERE user_id = ? ORDER BY id DESC",
+            (user,),
+        ).fetchall()
         return {"user": user, "notes": [dict(r) for r in rows]}
 
 @router.post("/notes")
@@ -329,37 +357,31 @@ async def create_note(note: NoteCreate, request: Request):
     user = sdk.auth.require_user(request)
     if not note.title.strip():
         raise HTTPException(status_code=400, detail="Title is required.")
-    
-    with sdk.database.get_connection() as conn:
+
+    with database_connection() as conn:
         cursor = conn.execute(
-            "INSERT INTO notes (title, content) VALUES (?, ?)",
-            (note.title, note.content)
+            "INSERT INTO notes (user_id, title, content) VALUES (?, ?, ?)",
+            (user, note.title.strip(), note.content),
         )
-        note_id = cursor.lastrowid
-        return {"status": "created", "note_id": note_id, "user": user}
+        return {"status": "created", "note_id": cursor.lastrowid, "user": user}
 
 @router.post("/summarize")
 async def summarize_note(note: NoteCreate, request: Request):
-    sdk.auth.require_user(request)
+    user = sdk.auth.require_user(request)
     prompt = f"Summarize the following note in 2 concise bullet points:\n\n{note.content}"
-    
-    # Try local LLM completion via SDK
     try:
-        resp = sdk.ai.post_lemonade({
-            "messages": [
-                {"role": "system", "content": "You are a concise summarization assistant."},
-                {"role": "user", "content": prompt}
-            ],
-            "temperature": 0.3
-        })
-        summary = resp.json()["choices"][0]["message"]["content"]
-        return {"summary": summary}
+        summary = sdk.ai.complete(
+            prompt=prompt,
+            system_prompt="You are a concise summarization assistant.",
+            temperature=0.3,
+            user_id=user,
+        )
+        return {"summary": summary or "Summary unavailable."}
     except Exception:
-        # Fallback to OpenRouter frontier model with local PII sanitization
         chunks = []
-        for chunk in sdk.ai.stream_openrouter(prompt=prompt):
-            if chunk.get("type") == "content":
-                chunks.append(chunk.get("content", ""))
+        for chunk in sdk.ai.stream_router(prompt=prompt, user_id=user):
+            if chunk.get("type") == "chunk":
+                chunks.append(chunk.get("text", ""))
         return {"summary": "".join(chunks) or "Summary unavailable."}
 ```
 
@@ -377,15 +399,15 @@ Target App Name: <Your App Name>
 Purpose: <Describe the app requirements>
 
 Produce the complete application structure following PerfientOS specifications:
-1. perfient.yaml: Manifest with id, name, version, runtime: python:3.12, entrypoints (backend and frontend).
+1. perfient.yaml: Manifest with id, name, version, runtime: python:3.12, entrypoints (backend: backend/router.py:router and frontend: frontend/index.html), builtin: false.
 2. permissions.yaml: Storage read/write paths, model permissions, and allowed network hosts.
-3. backend/router.py: FastAPI APIRouter using `from core.sdk import get_sdk; sdk = get_sdk("<your-app-id>")`.
-4. frontend/index.html: Responsive HTML/JS/CSS interface that communicates with `/api/<your-app-id>`.
+3. backend/router.py: FastAPI APIRouter(prefix="/api/<your-app-id>") using `from core.sdk import get_sdk; sdk = get_sdk("<your-app-id>")`, authenticating every user endpoint via `sdk.auth.require_user(request)`, scoping SQLite records per user, and using only Python stdlib or Core OS packages (`fastapi`, `pydantic`, `requests`, `httpx`, `PyYAML`, `aiohttp`, `beautifulsoup4`, `Pillow`).
+4. frontend/index.html: Self-contained, offline-capable HTML/JS/CSS interface (no external CDNs; use relative asset paths) served at `/apps/<your-app-id>/` that calls root-relative `/api/<your-app-id>/...` endpoints with `credentials: "same-origin"`.
 5. README.md: Human setup and usage instructions.
 
 Security Compliance (Must score 100/100):
 - Never hardcode secrets, passwords, or raw API keys.
-- Never use eval(), exec(), compile(), ctypes, or __import__().
+- Never use eval(), exec(), compile(), ctypes, pty, __import__(), os.system(), or subprocess with shell=True.
 - Never reference forbidden paths (/etc/shadow, /var/run/docker.sock, ../..).
 - Restrict all file operations to paths declared in permissions.yaml.
 ```

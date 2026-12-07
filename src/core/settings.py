@@ -3,17 +3,14 @@ Platform settings management for PerfientOS.
 """
 from __future__ import annotations
 import json
-import os
 import threading
 from pathlib import Path
 from typing import Any
 
 from core.config import (
     DEFAULT_BOX_SETTINGS,
-    OPENROUTER_DEFAULT_MODEL,
-    PLUGIN_MANIFEST_DIR,
+    PERFIENT_ROUTER_DEFAULT_MODEL,
     SETTINGS_PATH,
-    EXTENSION_ID_PATTERN,
 )
 
 SETTINGS_LOCK = threading.Lock()
@@ -48,11 +45,8 @@ def load_settings() -> dict[str, Any]:
             if isinstance(stored.get("internet_access_apps"), list)
             else []
         )
-        settings["openrouter_api_key"] = str(
-            stored.get("openrouter_api_key") or os.environ.get("OPENROUTER_API_KEY") or ""
-        ).strip()
-        settings["openrouter_model"] = str(
-            stored.get("openrouter_model") or OPENROUTER_DEFAULT_MODEL
+        settings["perfient_router_model"] = str(
+            stored.get("perfient_router_model") or PERFIENT_ROUTER_DEFAULT_MODEL
         ).strip()
 
         app_states = dict(DEFAULT_BOX_SETTINGS.get("app_states", {}))
@@ -75,11 +69,14 @@ def load_settings() -> dict[str, Any]:
 
 
 def save_settings(settings: dict[str, Any]) -> None:
-    """Save platform settings atomically to disk."""
+    """Save platform settings atomically to disk (never persist server-only API secrets)."""
+    cleaned = dict(settings)
+    cleaned.pop("openrouter_api_key", None)
+    cleaned.pop("openrouter_model", None)
     with SETTINGS_LOCK:
         target = Path(SETTINGS_PATH)
         target.parent.mkdir(parents=True, exist_ok=True)
         tmp = target.with_suffix(".tmp")
         with open(tmp, "w", encoding="utf-8") as handle:
-            json.dump(settings, handle, indent=2)
+            json.dump(cleaned, handle, indent=2)
         tmp.replace(target)

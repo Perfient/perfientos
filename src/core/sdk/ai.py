@@ -1,47 +1,26 @@
 """
 Perfient OS SDK: AI Inference & Model Completion Services for Apps.
-Handles local Lemonade inference with automatic OpenRouter cloud fallback and PII protection.
+Handles local inference with automatic Perfient Router EU cloud fallback and PII protection.
 """
 from __future__ import annotations
 
-import json
 import logging
 import os
-import re
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Iterator, List
+
 import requests
 
+from ai.providers.perfient_router import perfient_router, sanitize_pii
 from core.config import (
     CHAT_MODEL_NAME,
     EMBEDDING_MODEL_NAME,
     LEMONADE_API_KEY,
     LEMONADE_CHAT_URL,
-    OPENROUTER_API_URL,
-    OPENROUTER_DEFAULT_MODEL,
+    PERFIENT_ROUTER_DEFAULT_MODEL,
 )
 from core.sdk.settings import SettingsService
 
 logger = logging.getLogger("perfient.sdk.ai")
-
-
-# Local PII sanitization regexes for cloud safety
-_PII_EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b")
-_PII_PHONE = re.compile(r"\b(?:\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b")
-_PII_CARD = re.compile(r"\b(?:\d{4}[-\s]?){3}\d{4}\b")
-_PII_SSN = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
-_PII_IP = re.compile(r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b")
-
-
-def sanitize_pii(text: str) -> str:
-    """Strip personal identifiers locally before dispatching to external cloud."""
-    if not text or not isinstance(text, str):
-        return text or ""
-    t = _PII_EMAIL.sub("[REDACTED_EMAIL]", text)
-    t = _PII_PHONE.sub("[REDACTED_PHONE]", t)
-    t = _PII_CARD.sub("[REDACTED_CARD]", t)
-    t = _PII_SSN.sub("[REDACTED_SSN]", t)
-    t = _PII_IP.sub("[REDACTED_IP]", t)
-    return t
 
 
 def _candidate_lemonade_urls() -> list[str]:
@@ -69,7 +48,6 @@ class AIService:
 
     def post_lemonade(self, payload: dict, stream: bool = False, timeout: int = 120) -> requests.Response:
         """Direct request to local Lemonade with auto candidate URL failover."""
-        # Check if server._post_lemonade is present or patched
         try:
             import server
             if hasattr(server, "_post_lemonade"):
@@ -96,7 +74,7 @@ class AIService:
             raise last_exc
         raise RuntimeError("Could not connect to Lemonade backend at port 13305.")
 
-    def stream_openrouter(
+    def stream_router(
         self,
         prompt: str,
         model_target: str = "",
@@ -104,78 +82,41 @@ class AIService:
         system_prompt: str | None = None,
         temperature: float = 0.3,
         max_tokens: int = 4096,
-        api_key: str = "",
-    ) -> Iterator[dict]:
-        """Stream completion from OpenRouter with local PII sanitization."""
-        # Check if server._stream_frontier_openrouter is present or patched
+        user_id: str = "admin",
+    ) -> Iterator[dict[str, Any]]:
+        """Stream completion from Perfient Router (EU-hosted / vLLM / BYOK) with local PII sanitization."""
         try:
             import server
-            if hasattr(server, "_stream_frontier_openrouter"):
-                return server._stream_frontier_openrouter(
+            if hasattr(server, "_stream_perfient_router"):
+                return server._stream_perfient_router(
                     prompt=prompt,
                     model_target=model_target,
                     conversation_history=conversation_history or [],
                     system_prompt=system_prompt,
                     temperature=temperature,
                     max_tokens=max_tokens,
-                    api_key=api_key,
+                    user_id=user_id,
                 )
         except Exception:
             pass
 
-        key = api_key or self.settings.get_openrouter_api_key()
-        if not key or key == "••••••••":
-            yield {"type": "error", "message": "OpenRouter API key is not configured in Settings."}
-            return
-
-        model = model_target or self.settings.get_openrouter_model() or OPENROUTER_DEFAULT_MODEL
-        messages = []
-        if system_prompt:
-            messages.append({"role": "system", "content": system_prompt})
+        model = (model_target or self.settings.get_perfient_router_model() or PERFIENT_ROUTER_DEFAULT_MODEL).strip()
+        messages: list[dict[str, Any]] = []
         for turn in (conversation_history or []):
             role = turn.get("role", "user")
             if role in {"user", "assistant"}:
-                content = sanitize_pii(str(turn.get("content", ""))) if role == "user" else str(turn.get("content", ""))
-                messages.append({"role": role, "content": content})
-        messages.append({"role": "user", "content": sanitize_pii(prompt)})
+                messages.append({"role": role, "content": str(turn.get("content", ""))})
+        messages.append({"role": "user", "content": prompt})
 
-        payload = {
-            "model": model,
-            "messages": messages,
-            "stream": True,
-            "temperature": temperature,
-            "max_tokens": max_tokens,
-        }
-        headers = {
-            "Authorization": f"Bearer {key}",
-            "HTTP-Referer": "https://perfient.com",
-            "X-Title": f"Perfient App: {self.app_id}",
-            "Content-Type": "application/json",
-        }
-        try:
-            with requests.post(OPENROUTER_API_URL, headers=headers, json=payload, stream=True, timeout=120.0) as resp:
-                if resp.status_code != 200:
-                    yield {"type": "error", "message": f"OpenRouter HTTP {resp.status_code}: {resp.text}"}
-                    return
-                for line in resp.iter_lines(decode_unicode=True):
-                    if not line:
-                        continue
-                    line = line.strip()
-                    if not line.startswith("data:"):
-                        continue
-                    data_str = line[5:].strip()
-                    if data_str == "[DONE]":
-                        break
-                    try:
-                        chunk = json.loads(data_str)
-                        delta = chunk.get("choices", [{}])[0].get("delta", {})
-                        piece = delta.get("content") or ""
-                        if piece:
-                            yield {"type": "chunk", "text": piece}
-                    except Exception:
-                        continue
-        except Exception as exc:
-            yield {"type": "error", "message": str(exc)}
+        return perfient_router.stream(
+            messages,
+            model=model,
+            system_prompt=system_prompt,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            user_id=user_id,
+            apply_pii_sanitization=True,
+        )
 
     def complete(
         self,
@@ -184,13 +125,13 @@ class AIService:
         model: str = "",
         max_tokens: int = 1024,
         temperature: float = 0.2,
+        user_id: str = "admin",
     ) -> str:
-        """Send chat completion prompt to local Lemonade with OpenRouter cloud fallback."""
+        """Send chat completion prompt to local inference with Perfient Router EU cloud fallback."""
         target_model = model or CHAT_MODEL_NAME
         if target_model in {"user.my-local-agent-router", "local", "smart", "auto"}:
             target_model = CHAT_MODEL_NAME
 
-        # If server.llm_complete is present or patched, delegate to it
         try:
             import server
             if hasattr(server, "llm_complete"):
@@ -217,7 +158,6 @@ class AIService:
             "temperature": temperature,
         }
 
-        # 1. Try local Lemonade
         try:
             resp = self.post_lemonade(payload, stream=False, timeout=60)
             if resp.ok:
@@ -228,39 +168,23 @@ class AIService:
         except Exception as exc:
             logger.debug(f"[{self.app_id}] Local Lemonade inference failed: {exc}")
 
-        # 2. Try OpenRouter cloud fallback
-        openrouter_key = self.settings.get_openrouter_api_key()
-        if openrouter_key and openrouter_key != "••••••••":
+        if self.settings.is_perfient_router_configured():
             try:
-                cloud_model = self.settings.get_openrouter_model() or OPENROUTER_DEFAULT_MODEL
-                sanitized_messages = []
-                if system_prompt:
-                    sanitized_messages.append({"role": "system", "content": system_prompt})
-                sanitized_messages.append({"role": "user", "content": sanitize_pii(prompt)})
-
-                cloud_payload = {
-                    "model": cloud_model,
-                    "messages": sanitized_messages,
-                    "stream": False,
-                    "temperature": temperature,
-                    "max_tokens": max_tokens,
-                }
-                cloud_headers = {
-                    "Authorization": f"Bearer {openrouter_key}",
-                    "HTTP-Referer": "https://perfient.com",
-                    "X-Title": f"Perfient App: {self.app_id}",
-                    "Content-Type": "application/json",
-                }
-                resp = requests.post(OPENROUTER_API_URL, headers=cloud_headers, json=cloud_payload, timeout=90)
-                if resp.ok:
-                    data = resp.json()
-                    choices = data.get("choices") or []
-                    if choices:
-                        return choices[0].get("message", {}).get("content", "")
+                cloud_model = self.settings.get_perfient_router_model() or PERFIENT_ROUTER_DEFAULT_MODEL
+                result = perfient_router.complete(
+                    [{"role": "user", "content": prompt}],
+                    model=cloud_model,
+                    system_prompt=system_prompt or None,
+                    max_tokens=max_tokens,
+                    temperature=temperature,
+                    user_id=user_id,
+                    apply_pii_sanitization=True,
+                )
+                return str(result.get("content") or "")
             except Exception as cloud_exc:
-                logger.warning(f"[{self.app_id}] OpenRouter cloud fallback failed: {cloud_exc}")
+                logger.warning(f"[{self.app_id}] Perfient Router fallback failed: {cloud_exc}")
 
-        raise RuntimeError("No responding AI inference engine (local Lemonade is offline and no active OpenRouter key).")
+        raise RuntimeError("No responding AI inference engine (local inference is offline and Perfient Router is unavailable).")
 
     def generate_embeddings(self, text: str, model: str = "") -> List[float]:
         """Generate vector embedding for text using local Lemonade embedding model."""
@@ -287,7 +211,6 @@ class AIService:
             except Exception:
                 continue
 
-        # Deterministic lightweight fallback embedding if local model is offline
         import hashlib
         h = hashlib.sha256(clean_text.encode("utf-8")).digest()
         return [float(b) / 255.0 for b in h[:64]]

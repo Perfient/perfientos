@@ -2,14 +2,16 @@
 System status, hardware telemetry, vault statistics, and AI health router for Perfient Core.
 """
 import glob
+import logging
 import os
+import re
 import socket
 import time
 from pathlib import Path
 from urllib.parse import urlparse
 
 import requests
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 
 import server
 from core.config import (
@@ -26,6 +28,14 @@ from core.config import (
     OLLAMA_URL,
     VLLM_URL,
     normalize_agent_runtime,
+)
+from core.runtime_manager import (
+    AGENT_SERVICE_IDS,
+    INFERENCE_SERVICE_IDS,
+    RUNTIME_SERVICE_SPECS,
+    get_install_job,
+    install_runtime_service,
+    stop_runtime_service,
 )
 from inference import discover_inference_engines
 
@@ -52,7 +62,7 @@ def _get_docker_client():
     try:
         import docker  # type: ignore
 
-        return docker.from_env(timeout=2)
+        return docker.from_env(timeout=5)
     except Exception:
         return None
 
@@ -77,6 +87,17 @@ def _probe_http_health(url: str, timeout: float = 0.8) -> tuple[str, int | None,
         return ("unreachable", None, str(exc))
 
 
+def _parse_docker_health_text(status_text: str) -> str:
+    lower = (status_text or "").lower()
+    if "(unhealthy)" in lower:
+        return "unhealthy"
+    if "(health: starting)" in lower or "(starting)" in lower:
+        return "starting"
+    if "(healthy)" in lower:
+        return "healthy"
+    return ""
+
+
 def _snapshot_docker_containers() -> dict:
     """Inspect Docker containers and current Compose project via the Docker SDK socket."""
     empty = {
@@ -99,39 +120,61 @@ def _snapshot_docker_containers() -> dict:
         parsed: list[dict] = []
 
         for container in raw_containers:
-            attrs = getattr(container, "attrs", None) or {}
-            config_meta = attrs.get("Config") or {}
-            labels = config_meta.get("Labels") or {}
-            state_meta = attrs.get("State") or {}
-            health_meta = state_meta.get("Health") or {}
+            try:
+                attrs = getattr(container, "attrs", None)
+                if not isinstance(attrs, dict):
+                    attrs = {}
 
-            c_name = (getattr(container, "name", "") or "").lstrip("/")
-            c_id = getattr(container, "id", "") or ""
-            c_project = (labels.get("com.docker.compose.project") or "").strip()
-            c_service = (labels.get("com.docker.compose.service") or "").strip()
-            c_status = (
-                getattr(container, "status", None) or state_meta.get("Status") or ""
-            ).strip().lower()
-            c_health = (health_meta.get("Status") or "").strip().lower()
+                # `docker.containers.list(all=True)` returns Docker Engine summary JSON where
+                # `Labels`/`Image` sit at top-level and `State` is a string (e.g. "running"),
+                # whereas inspect dicts nest them under `Config` and `State.Health`.
+                config_meta = attrs.get("Config")
+                if not isinstance(config_meta, dict):
+                    config_meta = {}
+                labels = config_meta.get("Labels")
+                if not isinstance(labels, dict):
+                    labels = attrs.get("Labels")
+                if not isinstance(labels, dict):
+                    labels = {}
 
-            image_tags = getattr(getattr(container, "image", None), "tags", None) or []
-            image_name = image_tags[0] if image_tags else (config_meta.get("Image") or "")
+                state_meta = attrs.get("State")
+                if isinstance(state_meta, dict):
+                    health_meta = state_meta.get("Health")
+                    c_health = (health_meta.get("Status") if isinstance(health_meta, dict) else "") or ""
+                    raw_state = state_meta.get("Status") or ""
+                else:
+                    c_health = _parse_docker_health_text(str(attrs.get("Status") or ""))
+                    raw_state = state_meta if isinstance(state_meta, str) else ""
 
-            entry = {
-                "name": c_name,
-                "status": c_status,
-                "health": c_health,
-                "compose_project": c_project,
-                "compose_service": c_service,
-                "image": image_name,
-            }
-            parsed.append(entry)
+                raw_names = attrs.get("Names")
+                fallback_name = raw_names[0] if isinstance(raw_names, list) and raw_names else ""
+                c_name = (getattr(container, "name", None) or fallback_name or "").lstrip("/")
+                c_id = getattr(container, "id", None) or attrs.get("Id") or ""
+                c_project = str(labels.get("com.docker.compose.project") or "").strip()
+                c_service = str(labels.get("com.docker.compose.service") or "").strip()
+                c_status = str(getattr(container, "status", None) or raw_state or "").strip().lower()
+                c_health = str(c_health).strip().lower()
+                # Avoid accessing `container.image`, which performs an extra lookup and raises ImageNotFound on sha256 tags.
+                image_name = str(config_meta.get("Image") or attrs.get("Image") or "").strip()
 
-            if c_project:
-                if hostname and (c_name == hostname or (c_id and c_id.startswith(hostname))):
-                    project = c_project
-                elif c_name == "core_os_backend" and not fallback_project:
-                    fallback_project = c_project
+                entry = {
+                    "name": c_name,
+                    "status": c_status,
+                    "health": c_health,
+                    "compose_project": c_project,
+                    "compose_service": c_service,
+                    "image": image_name,
+                }
+                parsed.append(entry)
+
+                if c_project:
+                    if hostname and (c_name == hostname or (c_id and str(c_id).startswith(hostname))):
+                        project = c_project
+                    elif c_name == "core_os_backend" and not fallback_project:
+                        fallback_project = c_project
+            except Exception as item_exc:
+                logging.getLogger(__name__).debug("Skipping malformed Docker container entry: %s", item_exc)
+                continue
 
         if not project:
             project = fallback_project or os.environ.get("COMPOSE_PROJECT_NAME", "").strip()
@@ -163,7 +206,8 @@ def _snapshot_docker_containers() -> dict:
             "project_containers": project_containers,
             "has_code_runner_image": has_code_runner_image,
         }
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning("Docker container snapshot failed: %s", exc)
         return empty
     finally:
         try:
@@ -397,8 +441,12 @@ def list_inference_engines():
 
 
 @router.get('/api/ai/models')
-def list_available_models():
-    """List Apache-2.0 default local models, live engine models, and frontier configurations."""
+def list_available_models(request: Request):
+    """List local appliance models, Perfient Router EU models, and the user's BYOK models."""
+    from ai.byok_keys import byok_key_store
+    from ai.model_registry import model_registry
+    from routers.billing import get_cloud_models_for_ui, resolve_request_user
+
     local_models = [
         {"id": "user.my-local-agent-router", "name": "Smart (Local) — Agent Router", "badge": "⚡ Smart Router", "type": "router"},
         {"id": "Qwen2.5-Coder-7B-Instruct-GGUF", "name": "Qwen 2.5 Coder 7B (Local)", "badge": "💻 Coding & Compilers", "type": "code"},
@@ -427,20 +475,15 @@ def list_available_models():
         except Exception:
             continue
 
-    box_settings = server._load_box_settings()
-    has_openrouter = bool(box_settings.get("openrouter_api_key"))
+    user_id = resolve_request_user(request)
+    frontier_models, router_configured = get_cloud_models_for_ui()
+    byok_models = byok_key_store.list_models_for_user(user_id)
 
     return {
         "local_models": local_models,
-        "openrouter_configured": has_openrouter,
-        "frontier_models": [
-            {"id": "qwen/qwen-2.5-coder-32b-instruct", "name": "Qwen 2.5 Coder 32B (OpenRouter)"},
-            {"id": "anthropic/claude-3.5-sonnet", "name": "Claude 3.5 Sonnet (OpenRouter)"},
-            {"id": "openai/gpt-4o", "name": "GPT-4o (OpenRouter)"},
-            {"id": "deepseek/deepseek-chat", "name": "DeepSeek V3 (OpenRouter)"},
-            {"id": "google/gemini-2.0-flash-001", "name": "Gemini 2.0 Flash (OpenRouter)"},
-            {"id": "meta-llama/llama-3.3-70b-instruct", "name": "Llama 3.3 70B (OpenRouter)"},
-        ] if has_openrouter else []
+        "perfient_router_configured": router_configured,
+        "frontier_models": frontier_models,
+        "byok_models": byok_models,
     }
 
 
@@ -715,15 +758,47 @@ def get_system_runtime_info():
             }
         )
 
+    for rt in runtimes:
+        rid = rt["id"]
+        service_kind = (
+            "inference"
+            if rid in INFERENCE_SERVICE_IDS
+            else ("agent" if rid in AGENT_SERVICE_IDS else "core")
+        )
+        install_job = get_install_job(rid) if rid in RUNTIME_SERVICE_SPECS else None
+        if install_job and install_job.get("status") == "installing" and rt.get("status") not in ("online", "starting", "degraded"):
+            rt["status"] = "installing"
+            rt["status_detail"] = install_job.get("stage", "Installing...")
+        service_running = rt.get("status") in ("online", "starting", "degraded")
+        rt["service_kind"] = service_kind
+        rt["service_running"] = service_running
+        rt["installable"] = rid in RUNTIME_SERVICE_SPECS
+        if install_job:
+            rt["install_job"] = install_job
+        if service_kind == "inference":
+            rt["runtime_group"] = "installed_inference" if service_running else "available_inference"
+        else:
+            rt["runtime_group"] = "others"
+
     runtimes.sort(key=lambda r: (0 if (r.get("installed") or not r.get("optional")) else 1))
     active_count = len(
         [r for r in runtimes if r.get("status") in ("online", "starting", "degraded", "standby")]
+    )
+    active_inference_id = next(
+        (r["id"] for r in runtimes if r.get("service_kind") == "inference" and r.get("service_running")),
+        "",
+    )
+    active_agent_service_id = next(
+        (r["id"] for r in runtimes if r.get("service_kind") == "agent" and r.get("service_running")),
+        "",
     )
 
     return {
         "device": "PerfientOS Multi-Engine Host",
         "configured_agent_runtime": normalize_agent_runtime(os.environ.get("AGENT_RUNTIME", "perfient")),
         "compose_project": snap.get("project", ""),
+        "active_inference_id": active_inference_id,
+        "active_agent_service_id": active_agent_service_id,
         "runtimes": runtimes,
         "active_runtimes_count": active_count,
     }
@@ -732,6 +807,20 @@ def get_system_runtime_info():
 @router.get('/api/system/runtime/{runtime_id}/status')
 def get_runtime_status(runtime_id: str):
     """Query live Docker container state, health probe, and ping latency for a runtime."""
+    payload = _compute_runtime_status(runtime_id)
+    rid = payload.get("id", runtime_id)
+    job = get_install_job(rid)
+    if job:
+        payload["install_job"] = job
+        if job.get("status") == "installing" and payload.get("status") not in ("online", "starting", "degraded"):
+            payload["status"] = "installing"
+            payload["healthy"] = False
+            payload["status_detail"] = job.get("stage", "Installing...")
+            payload["message"] = job.get("stage", "Installing runtime service...")
+    return payload
+
+
+def _compute_runtime_status(runtime_id: str) -> dict:
     t0 = time.time()
     all_info = get_system_runtime_info()
     runtimes = all_info.get("runtimes", [])
@@ -1039,4 +1128,18 @@ def get_runtime_logs(runtime_id: str, tail: int = 50):
         "source": "telemetry",
         "logs": sample_logs,
     }
+
+
+@router.post('/api/system/runtime/{runtime_id}/install')
+def install_system_runtime(runtime_id: str, request: Request):
+    """Install/start a single managed agent or inference service (stopping active peers of the same kind)."""
+    server._require_app_hub_session(request)
+    return install_runtime_service(runtime_id)
+
+
+@router.post('/api/system/runtime/{runtime_id}/stop')
+def stop_system_runtime(runtime_id: str, request: Request):
+    """Stop a running managed agent or inference Docker container."""
+    server._require_app_hub_session(request)
+    return stop_runtime_service(runtime_id)
 

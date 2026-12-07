@@ -754,3 +754,88 @@ def test_try_reconnect_saved_wifi_scan_first_and_reconnect(tmp_path, monkeypatch
     assert device._try_reconnect_saved_wifi(iface="wlp4s0", wait_seconds=5.0, scan_first=True) is True
     assert any("/etc/perfient_wpa_sta.conf" in c for c in host_cmds)
     assert announced == [True]
+
+
+def test_start_network_watchdog_skips_when_missing_host_appliance_mounts(monkeypatch):
+    monkeypatch.setattr(device, "_WATCHDOG_STARTED", False)
+    real_exists = os.path.exists
+    monkeypatch.setattr(os.path, "exists", lambda p: True if p == "/.dockerenv" else real_exists(p))
+    monkeypatch.setattr(device, "_has_host_appliance_mounts", lambda: False)
+
+    spawned = []
+    monkeypatch.setattr(device.threading, "Thread", lambda *a, **kw: spawned.append((a, kw)) or MagicMock())
+
+    device.start_network_watchdog()
+
+    assert device._WATCHDOG_STARTED is False
+    assert spawned == []
+
+
+def test_scan_wifi_networks_warns_when_missing_host_appliance_mounts(monkeypatch):
+    monkeypatch.setattr(device, "_CACHED_WIFI_SCAN_RESULTS", [])
+    monkeypatch.setattr(device, "_HOTSPOT_TRANSITION_UNTIL", 0.0)
+    monkeypatch.setattr(device, "HOTSPOT_ACTIVE", False)
+    monkeypatch.setattr(device, "_ensure_hotspot_tools", lambda: None)
+    monkeypatch.setattr(device, "_find_wifi_interface", lambda allow_fallback=True: "wlan0" if allow_fallback else None)
+    monkeypatch.setattr(device, "_is_hotspot_broadcasting", lambda iface=None: False)
+    monkeypatch.setattr(device, "_run_host_cmd", lambda cmd, timeout=10: (1, "", ""))
+    monkeypatch.setattr(device, "_get_host_wifi_profiles", lambda: [])
+    monkeypatch.setattr(device, "_get_host_netplan_wifis", lambda: [])
+    monkeypatch.setattr(device, "_get_network_info", lambda: {"is_wifi_supported": False, "connected_ssid": None})
+    monkeypatch.setattr(device, "_has_host_appliance_mounts", lambda: False)
+    real_exists = os.path.exists
+    monkeypatch.setattr(os.path, "exists", lambda p: True if p == "/.dockerenv" else real_exists(p))
+
+    res = device._scan_wifi_networks_internal()
+
+    assert res["status"] == "warning"
+    assert res["is_wifi_supported"] is False
+    assert res["networks"] == []
+    assert "docker-compose.appliance.yml" in res["message"]
+    assert "operating via physical Ethernet (LAN)" not in res["message"]
+
+
+def test_start_hotspot_ap_attempt2_does_not_trust_wpa_initialized_log_alone(monkeypatch):
+    monkeypatch.setattr(device, "HOTSPOT_ACTIVE", False)
+    monkeypatch.setattr(device, "HOTSPOT_MANUAL", False)
+    monkeypatch.setattr(device, "HOTSPOT_SSID", None)
+    monkeypatch.setattr(device, "HOTSPOT_IFACE", None)
+    monkeypatch.setattr(device, "_LAST_HOTSPOT_ERROR", "")
+    monkeypatch.setattr(device, "_CACHED_WIFI_SCAN_RESULTS", [{"ssid": "Neighbor"}])
+
+    monkeypatch.setattr(device, "_find_wifi_interface", lambda allow_fallback=True: "wlan0")
+    monkeypatch.setattr(device, "_get_hotspot_ssid", lambda: "Perfient_Setup_BOX1")
+    monkeypatch.setattr(device, "_ensure_hotspot_tools", lambda: None)
+    monkeypatch.setattr(device, "_has_hostapd_binary", lambda: False)
+    monkeypatch.setattr(device, "_kill_wireless_daemons", lambda **kwargs: None)
+    monkeypatch.setattr(device, "_get_core_docker_image", lambda: "perfient-core-os:local")
+    monkeypatch.setattr(device, "_is_hotspot_broadcasting", lambda iface=None: False)
+    monkeypatch.setattr(device, "_run_netns_cmd", lambda cmd_args, timeout=2: (1, "", ""))
+    monkeypatch.setattr(device, "_run_host_cmd", lambda cmd, timeout=10: (1, "", ""))
+    monkeypatch.setattr(device.time, "sleep", lambda _s: None)
+
+    real_exists = os.path.exists
+    monkeypatch.setattr(
+        os.path,
+        "exists",
+        lambda p: True if p == "/var/run/docker.sock" else (False if "wpa_supplicant" in str(p) else real_exists(p)),
+    )
+
+    mock_container = MagicMock()
+    mock_container.status = "running"
+    mock_container.logs.return_value = b"Successfully initialized wpa_supplicant\n"
+
+    mock_client = MagicMock()
+    mock_client.containers.get.side_effect = Exception("not found")
+    mock_client.containers.run.return_value = mock_container
+
+    fake_docker = types.SimpleNamespace(from_env=MagicMock(return_value=mock_client))
+    monkeypatch.setitem(sys.modules, "docker", fake_docker)
+
+    ok, err = device._start_hotspot_ap(force=True, manual=False)
+
+    assert ok is False
+    assert device.HOTSPOT_ACTIVE is False
+    assert "container hostapd" in err
+    mock_container.stop.assert_called_once()
+    mock_container.remove.assert_called_once()

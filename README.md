@@ -35,7 +35,7 @@ PerfientOS is a source-available, self-hostable enterprise AI platform for deplo
    - Sequential, conditional, and multi-step agent execution with mandatory human-in-the-loop approval checkpoints and audit logs.
 
 3. **Pluggable Local & Cloud Inference Layer (`data/inference/`, `src/ai/`)**
-   - Engine-agnostic OpenAI-compatible routing across user-installed local servers (**llama.cpp**, **Lemonade Server**, **Ollama**, **vLLM**, LM Studio) and optional cloud fallback via OpenRouter.
+   - Engine-agnostic OpenAI-compatible routing across user-installed local servers (**llama.cpp**, **Lemonade Server**, **Ollama**, **vLLM**, LM Studio) and optional cloud fallback via Perfient Router.
 
 4. **App Hub, Skills & Plugins (`data/apps/`, `data/skills/`, `data/plugins/`)**
    - Manifest-based application packaging, reusable agent skills, and isolated per-app Docker networks.
@@ -51,7 +51,7 @@ PerfientOS is a source-available, self-hostable enterprise AI platform for deplo
 ### Prerequisites
 
 - [Docker Engine](https://docs.docker.com/engine/install/) 24.0+ (or **Docker Desktop** on Windows / macOS) with **Docker Compose v2+**
-- Python 3.11+ (for `.env` setup, packaging utilities, or running tests locally)
+- Python 3.12+ (for `.env` setup, packaging utilities, or running tests locally)
 
 ### 1. Clone the Repository
 
@@ -74,7 +74,7 @@ python scripts/setup.py --defaults
 
 ### 3. Start PerfientOS Core (plus Optional Inference Engine / Agent Runtime)
 
-**Core Platform Only** (uses `Perfient Assistant` / native agents with an external OpenAI-compatible endpoint or OpenRouter):
+**Core Platform Only** (uses `Perfient Assistant` / native agents with an external OpenAI-compatible endpoint or Perfient Router):
 ```bash
 docker compose up -d --build
 ```
@@ -107,6 +107,7 @@ Access PerfientOS in your browser at **`http://localhost`** (backend API at `htt
 - Helper scripts for setup, packaging, and doc generation are listed in [`scripts/README.md`](scripts/README.md).
 - Run the test suite locally:
   ```bash
+  pip install -r requirements-dev.txt
   python -m pytest tests/ -v
   ```
 

@@ -390,7 +390,8 @@ class TestCustomerSupportIntegration(unittest.TestCase):
         self.assertIn("local_models", data)
         self.assertIn("cloud_models", data)
         self.assertTrue(any(m["id"] == "user.my-local-agent-router" for m in data["local_models"]))
-        self.assertTrue(any(m["id"] == "google/gemini-2.0-flash-001" for m in data["cloud_models"]))
+        self.assertTrue(any(m["id"] == "perfient/mistral-small-eu-free" for m in data["cloud_models"]))
+        self.assertTrue(any(m["id"] == "perfient/gemini-2.5-flash-eu" for m in data["cloud_models"]))
 
 
 if __name__ == "__main__":

@@ -126,7 +126,7 @@ A private conversational intelligence environment with document RAG and multimod
   - 🎨 **FLUX.1-schnell (Local · Apache 2.0):** Fast local image generation running on-device.
   - 🔢 **Nomic Embed Text v1.5 (Local · Apache 2.0):** High-efficiency local vector embeddings for semantic document search.
   - *Additional Model Support:* Mistral NeMo (Apache 2.0), DeepSeek V3/R1 (MIT), and any OpenAI-compatible GGUF or vLLM local model.
-- **Frontier Cloud Fallback (Optional via OpenRouter):**
+- **Frontier Cloud Fallback (Optional via Perfient Router):**
   - Connect Claude 3.5 Sonnet, GPT-4o, or Gemini 2.0 Flash when extreme reasoning is required.
   - **Sovereign Privacy Guarantee:** Raw documents are chunked and analyzed locally; sensitive PII is redacted in memory before sanitized context is sent over TLS.
 - **OpenAI-Compatible API:**
