@@ -4247,8 +4247,159 @@
             } catch (_) {}
         }
 
-        function applyUpdateStatusData(status) {
+        let latestUpdateStatusData = null;
+        let updatePollTimer = null;
+        let isPromptingSystemUpdate = false;
+
+        function getUpdateCommitKey(status) {
+            if (!status) return '';
+            return String(status.latest_commit || status.latest_version || '').trim();
+        }
+
+        function pollBackgroundUpdateProgress(targetCommit = '') {
+            if (updatePollTimer) return;
+            let ticks = 0;
+            let sawDown = false;
+            const actionBtn = document.getElementById('device-update-action-btn');
+            const globalBanner = document.getElementById('global-update-banner');
+            const globalBannerText = document.getElementById('global-update-banner-text');
+            const globalBannerLink = document.getElementById('global-update-banner-link');
+            const notice = document.getElementById('device-update-notice');
+
+            const stopPolling = () => {
+                if (updatePollTimer) {
+                    clearInterval(updatePollTimer);
+                    updatePollTimer = null;
+                }
+            };
+
+            updatePollTimer = setInterval(async () => {
+                ticks += 1;
+                if (ticks > 225) { // ~15 minutes max
+                    stopPolling();
+                    return;
+                }
+                try {
+                    const res = await fetch('/api/device/update-status', { cache: 'no-store' });
+                    if (!res.ok) {
+                        sawDown = true;
+                        return;
+                    }
+                    const st = await res.json();
+                    latestUpdateStatusData = st;
+
+                    if (st.status === 'in_progress') {
+                        applyUpdateStatusData(st);
+                        return;
+                    }
+                    if (st.status === 'update_failed') {
+                        stopPolling();
+                        applyUpdateStatusData(st);
+                        return;
+                    }
+                    const commitMatched = targetCommit && st.current_commit && st.current_commit === targetCommit;
+                    if (st.is_up_to_date || commitMatched || sawDown) {
+                        stopPolling();
+                        if (actionBtn) actionBtn.style.pointerEvents = 'auto';
+                        if (globalBannerLink) globalBannerLink.style.pointerEvents = 'auto';
+                        if (notice) notice.textContent = st.message || 'Update complete.';
+                        applyUpdateStatusData(st);
+                        if (sawDown && ticks > 2) {
+                            window.location.reload();
+                        } else if (globalBanner && globalBannerText) {
+                            globalBanner.style.background = 'linear-gradient(90deg, #10b981, #059669)';
+                            globalBannerText.textContent = `✅ ${st.message || 'PerfientOS updated successfully.'}`;
+                            if (globalBannerLink) globalBannerLink.classList.add('hidden');
+                            setTimeout(() => {
+                                globalBanner.classList.add('hidden');
+                            }, 5000);
+                        }
+                    }
+                } catch (_) {
+                    sawDown = true;
+                }
+            }, 4000);
+        }
+
+        async function promptAndStartSystemUpdate(status) {
+            if (!status || isPromptingSystemUpdate) return false;
+            if (status.status === 'in_progress') {
+                pollBackgroundUpdateProgress(status.latest_commit || '');
+                return false;
+            }
+            const isGithub = status.source === 'github' || status.can_auto_update;
+            if (!isGithub && status.target_platform !== 'box' && status.download_url) {
+                window.open(status.download_url, '_blank');
+                return false;
+            }
+
+            isPromptingSystemUpdate = true;
+            try {
+                const branch = status.branch || 'main';
+                const targetLabel = isGithub
+                    ? `${branch} (${status.current_commit_short || 'current'} → ${status.latest_commit_short || 'latest'})`
+                    : `v${status.latest_version}`;
+                const commits = Array.isArray(status.commit_messages) ? status.commit_messages.slice(0, 5) : [];
+                const commitsBlock = commits.length
+                    ? `\n\nRecent GitHub changes:\n• ${commits.join('\n• ')}`
+                    : '';
+                const confirmMsg = isGithub
+                    ? `New updates are available from GitHub (${targetLabel}).${commitsBlock}\n\nPull latest changes from GitHub and run the update in the background now?`
+                    : `Install Perfient Box update ${targetLabel}?\n\nThe box will pull and run the update in the background.`;
+
+                if (!confirm(confirmMsg)) {
+                    return false;
+                }
+
+                const actionBtn = document.getElementById('device-update-action-btn');
+                const globalBannerLink = document.getElementById('global-update-banner-link');
+                const notice = document.getElementById('device-update-notice');
+                if (actionBtn) {
+                    actionBtn.style.pointerEvents = 'none';
+                    actionBtn.textContent = 'Pulling & updating…';
+                }
+                if (globalBannerLink) {
+                    globalBannerLink.style.pointerEvents = 'none';
+                    globalBannerLink.textContent = 'Updating…';
+                }
+                if (notice) notice.textContent = 'Pulling GitHub repository and running update in background…';
+
+                const res = await fetch('/api/device/apply-update', { method: 'POST' });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                    throw new Error(data.detail || `Update failed (HTTP ${res.status})`);
+                }
+                if (notice) notice.textContent = data.message || 'Update running in background.';
+                applyUpdateStatusData({
+                    ...status,
+                    status: 'in_progress',
+                    is_up_to_date: false,
+                    update_step: 'pulling',
+                    message: data.message || 'Pulling GitHub changes and updating in background…',
+                });
+                pollBackgroundUpdateProgress(data.target_commit || status.latest_commit || '');
+                return true;
+            } catch (err) {
+                alert('Could not start update: ' + (err?.message || 'Unknown error'));
+                const actionBtn = document.getElementById('device-update-action-btn');
+                const globalBannerLink = document.getElementById('global-update-banner-link');
+                if (actionBtn) {
+                    actionBtn.style.pointerEvents = 'auto';
+                    actionBtn.textContent = 'Pull & Update →';
+                }
+                if (globalBannerLink) {
+                    globalBannerLink.style.pointerEvents = 'auto';
+                    globalBannerLink.textContent = 'Pull & Update →';
+                }
+                return false;
+            } finally {
+                isPromptingSystemUpdate = false;
+            }
+        }
+
+        function applyUpdateStatusData(status, { autoPrompt = false } = {}) {
             if (!status) return;
+            latestUpdateStatusData = status;
             const elBadge = document.getElementById('device-update-badge');
             const msg = document.getElementById('device-update-msg');
             const checkedAt = document.getElementById('device-update-checked-at');
@@ -4256,9 +4407,43 @@
             const globalBanner = document.getElementById('global-update-banner');
             const globalBannerText = document.getElementById('global-update-banner-text');
             const globalBannerLink = document.getElementById('global-update-banner-link');
+            const elVer = document.getElementById('device-about-version');
+            const commitKey = getUpdateCommitKey(status);
+
+            if (elVer && status.source === 'github' && status.current_commit_short) {
+                elVer.textContent = `v${status.current_version || '1.0.0'} (${status.branch || 'main'} @ ${status.current_commit_short})`;
+            }
 
             if (checkedAt && status.checked_at) {
                 checkedAt.textContent = `Checked ${status.checked_at}`;
+            }
+
+            if (status.status === 'in_progress') {
+                if (elBadge) {
+                    elBadge.className = 'status-pill warning';
+                    elBadge.style.background = 'rgba(2, 132, 199, 0.15)';
+                    elBadge.style.color = '#0284c7';
+                    elBadge.style.border = '1px solid rgba(2, 132, 199, 0.3)';
+                    elBadge.textContent = `● Updating (${status.update_step || 'in_progress'})…`;
+                }
+                if (msg) {
+                    msg.textContent = status.message || 'Pulling GitHub repository and updating in background…';
+                }
+                if (actionBtn) {
+                    actionBtn.classList.remove('hidden');
+                    actionBtn.textContent = 'Updating in background…';
+                    actionBtn.style.pointerEvents = 'none';
+                }
+                if (globalBanner) {
+                    globalBanner.classList.remove('hidden');
+                    globalBanner.style.background = 'linear-gradient(90deg, #0284c7, #0369a1)';
+                    if (globalBannerText) {
+                        globalBannerText.textContent = `⏳ ${status.message || 'PerfientOS update running in background…'}`;
+                    }
+                    if (globalBannerLink) globalBannerLink.classList.add('hidden');
+                }
+                pollBackgroundUpdateProgress(status.latest_commit || '');
+                return;
             }
 
             if (status.status === 'update_failed' || status.update_error) {
@@ -4267,10 +4452,10 @@
                     elBadge.style.background = 'rgba(239, 68, 68, 0.15)';
                     elBadge.style.color = '#ef4444';
                     elBadge.style.border = '1px solid rgba(239, 68, 68, 0.3)';
-                    elBadge.textContent = `● Update Failed (Rolled Back)`;
+                    elBadge.textContent = `● Update Failed`;
                 }
                 if (msg) {
-                    msg.innerHTML = `⚠️ <span style="color: #ef4444; font-weight: 600;">Update was interrupted or failed:</span> ${status.update_error || 'Installation error'}. <span style="color: var(--text-main); font-weight: 500;">Continuing safely on current version (v${status.current_version}).</span> <button type="button" id="dismiss-update-err-btn" style="background: none; border: none; color: var(--text-dim); text-decoration: underline; cursor: pointer; font-size: 11px; margin-left: 6px;">Dismiss</button>`;
+                    msg.innerHTML = `⚠️ <span style="color: #ef4444; font-weight: 600;">Update was interrupted or failed:</span> ${status.update_error || 'Installation error'}. <button type="button" id="dismiss-update-err-btn" style="background: none; border: none; color: var(--text-dim); text-decoration: underline; cursor: pointer; font-size: 11px; margin-left: 6px;">Dismiss</button>`;
                     const dismissBtn = document.getElementById('dismiss-update-err-btn');
                     if (dismissBtn) {
                         dismissBtn.onclick = async () => {
@@ -4281,49 +4466,26 @@
                 }
                 if (actionBtn) {
                     actionBtn.classList.remove('hidden');
-                    actionBtn.textContent = `Retry Update to v${status.latest_version} →`;
+                    actionBtn.style.pointerEvents = 'auto';
+                    actionBtn.textContent = `Retry Update →`;
                     actionBtn.onclick = async (e) => {
-                        if (status.target_platform === 'box') {
-                            e.preventDefault();
-                            if (!confirm(`Retry installing Perfient Box firmware update v${status.latest_version}?\n\nThe box will attempt to download and deploy the containerized microservices again.`)) {
-                                return;
-                            }
-                            actionBtn.style.pointerEvents = 'none';
-                            actionBtn.textContent = 'Retrying update…';
-                            try {
-                                const res = await fetch('/api/device/apply-update', { method: 'POST' });
-                                const data = await res.json();
-                                alert(data.message || 'Update re-initiated. Services will reload shortly.');
-                                let checks = 0;
-                                const checkInterval = setInterval(async () => {
-                                    checks++;
-                                    try {
-                                        const ping = await fetch('/api/auth/status', { cache: 'no-store' });
-                                        if (ping.ok && checks > 4) {
-                                            clearInterval(checkInterval);
-                                            window.location.reload();
-                                        }
-                                    } catch (_) {}
-                                    if (checks > 60) clearInterval(checkInterval);
-                                }, 3000);
-                            } catch (err) {
-                                alert('Could not retry update: ' + err.message);
-                                actionBtn.style.pointerEvents = 'auto';
-                            }
-                        }
+                        e.preventDefault();
+                        await promptAndStartSystemUpdate(status);
                     };
                 }
-                if (globalBanner && !sessionStorage.getItem('dismiss_update_banner')) {
+                if (globalBanner && sessionStorage.getItem('dismiss_update_commit') !== commitKey) {
                     globalBanner.classList.remove('hidden');
                     globalBanner.style.background = 'linear-gradient(90deg, #dc2626, #b91c1c)';
                     if (globalBannerText) {
-                        globalBannerText.textContent = `⚠️ Update to v${status.last_attempted_version || status.latest_version} failed (${status.update_error}). System safely restored to v${status.current_version}.`;
+                        globalBannerText.textContent = `⚠️ Update failed (${status.update_error}).`;
                     }
                     if (globalBannerLink) {
+                        globalBannerLink.classList.remove('hidden');
+                        globalBannerLink.style.pointerEvents = 'auto';
                         globalBannerLink.textContent = 'Retry Update →';
                         globalBannerLink.onclick = (e) => {
                             e.preventDefault();
-                            if (actionBtn) actionBtn.click();
+                            promptAndStartSystemUpdate(status);
                         };
                     }
                 }
@@ -4331,70 +4493,75 @@
             }
 
             if (!status.is_up_to_date) {
+                const isGithub = status.source === 'github' || status.can_auto_update;
                 if (elBadge) {
                     elBadge.className = 'status-pill warning';
-                    elBadge.textContent = `● Update Available (v${status.latest_version})`;
+                    elBadge.style.background = '';
+                    elBadge.style.color = '';
+                    elBadge.style.border = '';
+                    elBadge.textContent = isGithub
+                        ? `● ${status.commits_behind || 1} New Change(s) on GitHub`
+                        : `● Update Available (v${status.latest_version})`;
                 }
                 if (msg) {
-                    msg.textContent = status.message || `A new version (v${status.latest_version}) is available.`;
+                    const topMsg = Array.isArray(status.commit_messages) && status.commit_messages.length
+                        ? ` Latest: ${status.commit_messages[0]}`
+                        : '';
+                    msg.textContent = (status.message || `A new version (${status.latest_version}) is available.`) + topMsg;
                 }
                 if (actionBtn) {
                     actionBtn.classList.remove('hidden');
-                    actionBtn.href = status.download_url || 'https://perfient.com/#download';
-                    actionBtn.textContent = status.target_platform === 'box' 
-                        ? `Install Update v${status.latest_version} →` 
+                    actionBtn.style.pointerEvents = 'auto';
+                    actionBtn.removeAttribute('target');
+                    actionBtn.href = '#settings';
+                    actionBtn.textContent = isGithub
+                        ? `Pull & Update (${status.latest_commit_short || 'latest'}) →`
                         : `Update to v${status.latest_version} →`;
-                    
                     actionBtn.onclick = async (e) => {
-                        if (status.target_platform === 'box') {
-                            e.preventDefault();
-                            if (!confirm(`Install Perfient Box firmware update v${status.latest_version}?\n\nThe box will automatically update containers and reload services in ~60 seconds.`)) {
-                                return;
-                            }
-                            actionBtn.style.pointerEvents = 'none';
-                            actionBtn.textContent = 'Installing update…';
-                            try {
-                                const res = await fetch('/api/device/apply-update', { method: 'POST' });
-                                const data = await res.json();
-                                alert(data.message || 'Update initiated. Services will reload shortly.');
-                                let checks = 0;
-                                const checkInterval = setInterval(async () => {
-                                    checks++;
-                                    try {
-                                        const ping = await fetch('/api/auth/status', { cache: 'no-store' });
-                                        if (ping.ok && checks > 4) {
-                                            clearInterval(checkInterval);
-                                            window.location.reload();
-                                        }
-                                    } catch (_) {}
-                                    if (checks > 60) clearInterval(checkInterval);
-                                }, 3000);
-                            } catch (err) {
-                                alert('Could not start update: ' + err.message);
-                                actionBtn.style.pointerEvents = 'auto';
-                            }
-                        }
+                        e.preventDefault();
+                        await promptAndStartSystemUpdate(status);
                     };
                 }
-                if (globalBanner && !sessionStorage.getItem('dismiss_update_banner')) {
+                if (globalBanner && sessionStorage.getItem('dismiss_update_commit') !== commitKey) {
                     globalBanner.classList.remove('hidden');
+                    globalBanner.style.background = 'linear-gradient(90deg, #10b981, #059669)';
                     if (globalBannerText) {
-                        globalBannerText.textContent = `A new version of Perfient (v${status.latest_version}) is available!`;
+                        globalBannerText.textContent = isGithub
+                            ? `New GitHub update available (${status.branch || 'main'}: ${status.commits_behind || 1} commit(s) → ${status.latest_commit_short || status.latest_version}).`
+                            : `A new version of Perfient (v${status.latest_version}) is available!`;
                     }
                     if (globalBannerLink) {
-                        globalBannerLink.href = status.download_url || 'https://perfient.com/#download';
+                        globalBannerLink.classList.remove('hidden');
+                        globalBannerLink.style.pointerEvents = 'auto';
+                        globalBannerLink.removeAttribute('target');
+                        globalBannerLink.href = '#settings';
+                        globalBannerLink.textContent = isGithub ? 'Pull & Update →' : 'Update Now →';
+                        globalBannerLink.onclick = async (e) => {
+                            e.preventDefault();
+                            await promptAndStartSystemUpdate(status);
+                        };
                     }
+                }
+                if (autoPrompt && commitKey && sessionStorage.getItem('prompted_update_commit') !== commitKey) {
+                    sessionStorage.setItem('prompted_update_commit', commitKey);
+                    promptAndStartSystemUpdate(status);
                 }
             } else {
                 if (elBadge) {
                     elBadge.className = 'status-pill online';
+                    elBadge.style.background = '';
+                    elBadge.style.color = '';
+                    elBadge.style.border = '';
                     elBadge.textContent = '● Up to date';
                 }
                 if (msg) {
-                    msg.textContent = status.message || 'Your system is running the latest sovereign release.';
+                    msg.textContent = status.message || 'Your system is running the latest release.';
                 }
                 if (actionBtn) {
                     actionBtn.classList.add('hidden');
+                }
+                if (globalBanner) {
+                    globalBanner.classList.add('hidden');
                 }
             }
         }
@@ -4403,18 +4570,21 @@
             const notice = document.getElementById('device-update-notice');
             const btn = document.getElementById('device-check-updates-btn');
             if (btn) btn.disabled = true;
-            if (notice) notice.textContent = 'Checking perfient.com for newer releases…';
+            if (notice) notice.textContent = 'Checking GitHub for new changes…';
 
             try {
-                const res = await fetch('/api/device/check-updates', { method: 'POST' });
+                const res = await fetch('/api/device/check-updates', { method: 'POST', cache: 'no-store' });
                 const data = await res.json();
                 if (!res.ok) throw new Error(data.detail || 'Update check failed');
 
-                applyUpdateStatusData(data);
+                applyUpdateStatusData(data, { autoPrompt: false });
                 if (notice) {
-                    notice.textContent = data.is_up_to_date 
-                        ? 'Your system is running the latest sovereign release.' 
-                        : `New version available: v${data.latest_version}. Click Update Now to download.`;
+                    notice.textContent = data.is_up_to_date
+                        ? (data.message || 'Your system is up to date.')
+                        : (data.message || `New changes available (${data.latest_commit_short || data.latest_version}).`);
+                }
+                if (!data.is_up_to_date && data.status !== 'in_progress') {
+                    await promptAndStartSystemUpdate(data);
                 }
             } catch (err) {
                 if (notice) notice.textContent = err.message || 'Could not verify updates.';
@@ -4428,9 +4598,36 @@
             globalBannerClose.addEventListener('click', () => {
                 const b = document.getElementById('global-update-banner');
                 if (b) b.classList.add('hidden');
-                sessionStorage.setItem('dismiss_update_banner', '1');
+                const key = getUpdateCommitKey(latestUpdateStatusData);
+                if (key) {
+                    sessionStorage.setItem('dismiss_update_commit', key);
+                }
             });
         }
+
+        async function pollGithubUpdateNotification({ forceCheck = false } = {}) {
+            try {
+                const url = forceCheck ? '/api/device/check-updates' : '/api/device/update-status';
+                const res = await fetch(url, { method: forceCheck ? 'POST' : 'GET', cache: 'no-store' });
+                if (!res.ok) return;
+                const status = await res.json();
+                applyUpdateStatusData(status, { autoPrompt: true });
+            } catch (_) {}
+        }
+
+        setTimeout(() => {
+            pollGithubUpdateNotification({ forceCheck: false });
+        }, 3000);
+        setInterval(() => {
+            if (!document.hidden) {
+                pollGithubUpdateNotification({ forceCheck: false });
+            }
+        }, 5 * 60 * 1000);
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) {
+                pollGithubUpdateNotification({ forceCheck: false });
+            }
+        });
 
         async function triggerDeviceRestart() {
             const notice = document.getElementById('device-power-notice');

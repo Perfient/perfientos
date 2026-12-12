@@ -5112,8 +5112,26 @@ def _is_newer_version(latest_str: str, current_str: str) -> bool:
 def _query_perfient_updates(force_refresh: bool = False) -> dict:
     global _UPDATE_CACHE
     now = time.time()
-    if not force_refresh and _UPDATE_CACHE["result"] and (now - _UPDATE_CACHE["checked_at"] < 300):
-        return _UPDATE_CACHE["result"]
+    cached = _UPDATE_CACHE.get("result")
+    ttl = 2 if (isinstance(cached, dict) and cached.get("status") == "in_progress") else 60
+    if not force_refresh and cached and (now - _UPDATE_CACHE["checked_at"] < ttl):
+        return cached
+
+    try:
+        from core.git_updater import check_github_updates
+
+        git_result = check_github_updates(
+            force_refresh=force_refresh,
+            current_version=PERFIENT_VERSION,
+            state_reader=_read_update_state,
+            state_file_fallback=UPDATE_STATE_FILE,
+        )
+        if git_result is not None:
+            _UPDATE_CACHE["checked_at"] = now
+            _UPDATE_CACHE["result"] = git_result
+            return git_result
+    except Exception as exc:
+        logger.debug("GitHub git update check notice: %s", exc)
 
     urls = [
         "https://perfient.com/version.json",
@@ -5194,16 +5212,28 @@ def _query_perfient_updates(force_refresh: bool = False) -> dict:
     return result
 
 def _start_update_watchdog():
+    if "pytest" in sys.modules or os.environ.get("PYTEST_CURRENT_TEST"):
+        return
+
+    try:
+        interval = max(30, int(os.environ.get("PERFIENT_UPDATE_CHECK_INTERVAL_SECONDS", "300")))
+    except ValueError:
+        interval = 300
+
     def watchdog_loop():
         time.sleep(15)
         while True:
             try:
                 res = _query_perfient_updates(force_refresh=True)
                 if not res.get("is_up_to_date"):
-                    logger.info(f"[Update Watchdog] New version available: v{res.get('latest_version')}")
+                    logger.info(
+                        "[Update Watchdog] New update available: %s (%s)",
+                        res.get("latest_version"),
+                        res.get("source", "release"),
+                    )
             except Exception as e:
                 logger.debug(f"[Update Watchdog] Background check notice: {e}")
-            time.sleep(6 * 3600)
+            time.sleep(interval)
     t = threading.Thread(target=watchdog_loop, daemon=True)
     t.start()
 
@@ -5213,34 +5243,73 @@ except Exception as e:
     logger.warning(f"Could not start update watchdog: {e}")
 
 
+@router.get("/update-status")
+def get_update_status(user: str = Depends(get_current_session_user)):
+    """Return cached or current update availability and background upgrade progress."""
+    return _query_perfient_updates(force_refresh=False)
+
+
 @router.post("/check-updates")
 def check_for_updates(user: str = Depends(get_current_session_user)):
-    """Check Perfient sovereign update feed for new releases on perfient.com."""
+    """Check GitHub remote (or Perfient release feed fallback) for new changes."""
     return _query_perfient_updates(force_refresh=True)
 
 
 @router.post("/dismiss-update-error")
 def dismiss_update_error(user: str = Depends(get_current_session_user)):
     """Dismisses a recorded update failure notice so the user can re-attempt."""
-    state = _read_update_state()
+    from core.git_updater import read_git_update_state, write_git_update_state
+
+    state = read_git_update_state(UPDATE_STATE_FILE) or _read_update_state()
     if state.get("status") == "failed":
-        _write_update_state({
+        dismissed = {
             "status": "dismissed",
             "target_version": state.get("target_version"),
-            "dismissed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-        })
+            "dismissed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
+        _write_update_state(dismissed)
+        write_git_update_state(dismissed, via_host_ns=True, state_file_fallback=UPDATE_STATE_FILE)
     global _UPDATE_CACHE
     _UPDATE_CACHE["checked_at"] = 0.0
+    _UPDATE_CACHE["result"] = None
     return {"ok": True, "message": "Update error notice dismissed."}
 
 
 @router.post("/apply-update")
 def apply_system_update(user: str = Depends(get_current_session_user)):
-    """Applies the latest software update on Perfient Box with automatic rollback on failure."""
+    """Pulls latest GitHub changes and rebuilds/restarts in background (or applies release bundle)."""
+    global _UPDATE_CACHE
+    _UPDATE_CACHE["checked_at"] = 0.0
+    _UPDATE_CACHE["result"] = None
+
     is_desktop = os.environ.get("PERFIENT_DESKTOP_MODE") == "1"
     update_info = _query_perfient_updates(force_refresh=True)
+    if update_info.get("status") == "in_progress":
+        return {
+            "ok": True,
+            "desktop": False,
+            "source": update_info.get("source", "github"),
+            "status": "in_progress",
+            "already_running": True,
+            "target_commit": update_info.get("latest_commit"),
+            "target_version": update_info.get("latest_version"),
+            "message": update_info.get("message") or "Update is already running in the background.",
+        }
+
     if update_info.get("is_up_to_date") and update_info.get("status") != "update_failed":
         return {"ok": True, "message": "System is already up to date.", "status": "up_to_date"}
+
+    if update_info.get("source") == "github" and update_info.get("can_auto_update"):
+        from core.git_updater import start_background_git_update
+
+        _UPDATE_CACHE["checked_at"] = 0.0
+        _UPDATE_CACHE["result"] = None
+        return start_background_git_update(
+            update_info,
+            state_writer=_write_update_state,
+            state_file_fallback=UPDATE_STATE_FILE,
+            on_complete=lambda: _UPDATE_CACHE.update({"checked_at": 0.0, "result": None}),
+        )
 
     download_url = update_info.get("download_url")
     if not download_url:
