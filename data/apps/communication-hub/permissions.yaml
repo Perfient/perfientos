@@ -1,8 +1,10 @@
 storage:
   read:
     - /app-data/communication-hub
+    - /data/Documents/Communication_Hub_KB
   write:
     - /app-data/communication-hub
+    - /data/Documents/Communication_Hub_KB
 
 models:
   chat:
@@ -13,19 +15,30 @@ network:
   allowed_hosts:
     - localhost
     - 127.0.0.1
+    - host.docker.internal
+    - perfient_whatsapp_bridge
     - postfix
+    - waha
+    - evolution
     - mail.perfient.local
     - smtp.gmail.com
     - imap.gmail.com
     - smtp.office365.com
     - outlook.office365.com
+    - graph.facebook.com
 
 tools:
+  - list_email_accounts
   - send_email
   - list_email_messages
   - read_inbox_emails
   - get_inbox_email
   - sync_inbox
+  - list_whatsapp_accounts
+  - send_whatsapp
+  - read_whatsapp_messages
+  - sync_whatsapp
 
 human_approval_required:
   - send_external_email
+  - send_whatsapp_message

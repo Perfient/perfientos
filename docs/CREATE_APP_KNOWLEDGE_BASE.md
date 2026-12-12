@@ -244,6 +244,7 @@ Before an app is imported or loaded, the static analyzer `AppSecurityScanner` va
 ### 8.1. Secret Patterns Scanned
 | `-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----` | Raw private key detected in source code |
 | `sk-[A-Za-z0-9_-]{20,}` | Hardcoded OpenAI / API secret key detected |
+| `AIza[0-9A-Za-z\-_]{35}` | Hardcoded Google / Gemini API key detected |
 | `AKIA[0-9A-Z]{16}` | Hardcoded AWS Access Key ID detected |
 | `(?i)(?:api[_-]?key\|secret\|password\|token)\s*=\s*['"][a-zA-Z0-9_\-\.\/]{16,}['"]` | Possible hardcoded credential or token assignment |
 | `ghp_[a-zA-Z0-9]{36}` | Hardcoded GitHub Personal Access Token detected |

@@ -22,7 +22,7 @@ from typing import Any
 
 
 
-from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Response, UploadFile
 
 from fastapi.responses import FileResponse, RedirectResponse, Response, StreamingResponse
 import io
@@ -488,6 +488,42 @@ def get_knowledge_base_doc(download: bool = False):
             headers={"Content-Disposition": 'attachment; filename="CREATE_APP_KNOWLEDGE_BASE.md"'},
         )
     return {"markdown": content}
+
+
+@router.get("/docs/platform-api")
+def get_platform_api_doc(download: bool = False):
+    """Serve PerfientOS Platform API documentation (Model & File Access) for coding agents."""
+    doc_path = Path(__file__).resolve().parent.parent.parent / "docs" / "PERFIENT_PLATFORM_API.md"
+    if doc_path.is_file():
+        content = doc_path.read_text(encoding="utf-8")
+    else:
+        content = "# PerfientOS Platform API\n\nDocumentation file is unavailable."
+
+    if download:
+        return Response(
+            content=content,
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="PERFIENT_PLATFORM_API.md"'},
+        )
+    return {"markdown": content}
+
+
+@router.get("/os-folders")
+def list_os_folders_for_app_policy(
+    request: Request,
+    path: str = Query(default="/"),
+):
+    """Browse OS directories starting from '/' when configuring App Security & Access Policy."""
+    from core.apps.security_gateway import _has_registered_box_users
+    from core.apps.storage_api import list_os_directory
+    from routers.users import _require_admin_privileges
+
+    if _has_registered_box_users():
+        _require_admin_privileges(request)
+
+    return list_os_directory(path)
+
+
 @router.post("/packages/{app_id}/install")
 
 @router.post("/{app_id}/install")
@@ -622,6 +658,218 @@ def get_app_security_scan(app_id: str):
 
 
 
+@router.post("/inspect")
+async def inspect_app_package(
+    file: UploadFile | None = File(None),
+    path: str | None = Form(None),
+):
+    """
+    Detect project archetype, trust tier, inferred permissions, and run pre-install
+    security scanning on any app zip or directory without modifying disk or executing builds.
+    """
+    from core.apps.detector import detect_project
+    from core.apps.github_import import safe_extract_zip
+
+    if file and file.filename:
+        with tempfile.TemporaryDirectory(prefix="perfient_inspect_") as tmpdir:
+            tmp_dir_path = Path(tmpdir)
+            filename = file.filename
+            if not (filename.endswith(".zip") or filename.endswith(".perfient-app")):
+                raise HTTPException(status_code=400, detail="Uploaded file must be a .zip or .perfient-app archive.")
+            archive_path = tmp_dir_path / Path(filename).name
+            archive_path.write_bytes(await file.read())
+            fallback_label = Path(filename).stem
+
+            extracted = tmp_dir_path / "extracted"
+            try:
+                safe_extract_zip(archive_path, extracted)
+            except PermissionError as exc:
+                raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+            subdirs = [p for p in extracted.iterdir() if p.is_dir() and p.name not in {"__MACOSX"}]
+            target = subdirs[0] if len(subdirs) == 1 and not (extracted / "perfient.yaml").is_file() else extracted
+
+            try:
+                profile = detect_project(target, fallback_name=fallback_label)
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            report = AppSecurityScanner.scan_package(target, allow_inferred_manifest=True)
+            return {"ok": True, "profile": profile, "security_report": report}
+
+    elif path:
+        target_dir = Path(path).resolve()
+        if not target_dir.is_dir():
+            raise HTTPException(status_code=400, detail=f"Directory '{path}' not found.")
+        try:
+            profile = detect_project(target_dir, fallback_name=target_dir.name)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        report = AppSecurityScanner.scan_package(target_dir, allow_inferred_manifest=True)
+        return {"ok": True, "profile": profile, "security_report": report}
+
+    raise HTTPException(status_code=400, detail="Provide either a .zip file upload or directory path.")
+
+
+@router.get("/{app_id}/policy")
+def get_app_policy(app_id: str):
+    """Return access control, network egress, CSP, and AI bridge security policy for an app."""
+    app = app_manager.get_app(app_id)
+    if not app:
+        raise HTTPException(status_code=404, detail=f"App '{app_id}' not found.")
+
+    available_users: list[str] = []
+    try:
+        from routers.users import _get_all_os_users
+        import server
+
+        with server._connect_auth_db() as conn:
+            available_users = [r[0] for r in conn.execute("SELECT username FROM box_users ORDER BY username ASC").fetchall()]
+        if not available_users:
+            available_users = _get_all_os_users()
+    except Exception:
+        pass
+
+    return {
+        "ok": True,
+        "app_id": app_id,
+        "enabled": app.enabled,
+        "trust_tier": app.manifest.trust_tier,
+        "archetype": app.manifest.archetype,
+        "auto_adapted": app.manifest.auto_adapted,
+        "source_framework": app.manifest.source_framework,
+        "permissions": app.permissions,
+        "security_report": app.security_report,
+        "available_users": available_users,
+    }
+
+
+@router.put("/{app_id}/policy")
+def update_app_policy(app_id: str, policy: dict, request: Request):
+    """Update zero-trust access control, network egress, and AI bridge policy for an installed app."""
+    from core.apps.security_gateway import _has_registered_box_users
+    from routers.users import _require_admin_privileges
+
+    if _has_registered_box_users():
+        _require_admin_privileges(request)
+
+    before = app_manager.get_app(app_id)
+    try:
+        updated = app_manager.update_app_policy(app_id, policy)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    runtime_restarting = False
+    if before and getattr(before.manifest, "trust_tier", "") == "isolated_container":
+        bp = before.permissions
+        container_changed = (
+            list(bp.storage.read or []) != list(updated.storage.read or [])
+            or list(bp.storage.write or []) != list(updated.storage.write or [])
+            or bool(bp.network.outbound) != bool(updated.network.outbound)
+            or str(bp.ai_bridge_mode or "none") != str(updated.ai_bridge_mode or "none")
+        )
+        if container_changed:
+            app_manager.stop_app_runtime(app_id)
+            app_manager.start_app_runtime(app_id, background=True)
+            runtime_restarting = True
+
+    return {
+        "ok": True,
+        "app_id": app_id,
+        "permissions": updated,
+        "runtime_restarting": runtime_restarting,
+    }
+
+
+@router.get("/{app_id}/secrets")
+def get_app_secrets_endpoint(app_id: str):
+    """Return masked per-app secret metadata (never exposes plaintext)."""
+    from core.apps.secrets_store import get_app_secrets_masked
+
+    app = app_manager.get_app(app_id)
+    if not app:
+        raise HTTPException(status_code=404, detail=f"App '{app_id}' not found.")
+    detected = list(getattr(app.permissions, "env_vars_detected", []) or [])
+    return {"ok": True, "app_id": app_id, "secrets": get_app_secrets_masked(app_id, detected_keys=detected)}
+
+
+@router.put("/{app_id}/secrets")
+def update_app_secrets_endpoint(app_id: str, payload: dict, request: Request):
+    """Encrypt and store per-app environment secrets and restart container runtime if active."""
+    from core.apps.secrets_store import get_app_secrets_masked, set_app_secrets
+    from core.apps.security_gateway import _has_registered_box_users
+    from routers.users import _require_admin_privileges
+
+    if _has_registered_box_users():
+        _require_admin_privileges(request)
+
+    app = app_manager.get_app(app_id)
+    if not app:
+        raise HTTPException(status_code=404, detail=f"App '{app_id}' not found.")
+
+    values = payload.get("secrets") if isinstance(payload.get("secrets"), dict) else payload
+    if not isinstance(values, dict):
+        raise HTTPException(status_code=400, detail="Provide a JSON object mapping secret keys to values.")
+
+    updated_keys = set_app_secrets(app_id, values)
+    if getattr(app.manifest, "trust_tier", "") == "isolated_container":
+        app_manager.stop_app_runtime(app_id)
+        app_manager.start_app_runtime(app_id)
+
+    detected = list(getattr(app.permissions, "env_vars_detected", []) or [])
+    return {
+        "ok": True,
+        "app_id": app_id,
+        "updated_keys": updated_keys,
+        "secrets": get_app_secrets_masked(app_id, detected_keys=detected),
+    }
+
+
+@router.get("/{app_id}/runtime")
+def get_app_runtime_status(app_id: str):
+    """Return runtime status for static or containerized apps."""
+    from core.apps.container_runner import container_app_runner
+
+    app = app_manager.get_app(app_id)
+    if not app:
+        raise HTTPException(status_code=404, detail=f"App '{app_id}' not found.")
+    if getattr(app.manifest, "trust_tier", "") != "isolated_container":
+        return {"ok": True, "app_id": app_id, "status": "static", "trust_tier": app.manifest.trust_tier}
+    info = container_app_runner.get_runtime_status(app_id)
+    return {"ok": True, "trust_tier": app.manifest.trust_tier, **info}
+
+
+@router.post("/{app_id}/wake")
+def wake_app_runtime(app_id: str, rebuild: bool = False):
+    """Wake a sleeping containerized app on demand (or build/start it asynchronously)."""
+    from core.apps.container_runner import container_app_runner
+
+    app = app_manager.get_app(app_id)
+    if not app:
+        raise HTTPException(status_code=404, detail=f"App '{app_id}' not found.")
+
+    info = container_app_runner.get_runtime_status(app_id)
+    if rebuild or info.get("status") in {"not_created", "error", "crashed", "missing_env"}:
+        app_manager.start_app_runtime(app_id, background=True)
+        latest = container_app_runner.get_runtime_status(app_id)
+        return {"ok": True, **latest}
+
+    awake, port = container_app_runner.ensure_container_awake(app_id)
+    latest = container_app_runner.get_runtime_status(app_id)
+    return {"ok": awake, "status": "running" if awake else latest.get("status", "stopped"), "port": port, **latest}
+
+
+@router.post("/{app_id}/sleep")
+def sleep_app_runtime(app_id: str):
+    """Put a containerized app to sleep (scale-to-zero)."""
+    from core.apps.container_runner import container_app_runner
+
+    app = app_manager.get_app(app_id)
+    if not app:
+        raise HTTPException(status_code=404, detail=f"App '{app_id}' not found.")
+    stopped = container_app_runner.stop_container(app_id)
+    return {"ok": stopped, "app_id": app_id, "status": "sleeping" if stopped else "stopped"}
+
+
 @router.post("/import")
 
 async def import_app_package(
@@ -640,6 +888,20 @@ async def import_app_package(
 
     release_notes: str | None = Form(None),
 
+    access_mode: str | None = Form(None),
+
+    allowed_users: str | None = Form(None),
+
+    require_auth: bool | None = Form(None),
+
+    allow_outbound: bool | None = Form(None),
+
+    allowed_hosts: str | None = Form(None),
+
+    csp_connect_src: str | None = Form(None),
+
+    ai_bridge_mode: str | None = Form(None),
+
 ):
     override_metadata = {
         "name": name,
@@ -647,6 +909,21 @@ async def import_app_package(
         "description": description,
         "release_notes": release_notes,
     }
+    policy_overrides = {}
+    if access_mode is not None:
+        policy_overrides["access_mode"] = access_mode
+    if allowed_users is not None:
+        policy_overrides["allowed_users"] = allowed_users
+    if require_auth is not None:
+        policy_overrides["require_auth"] = require_auth
+    if allow_outbound is not None:
+        policy_overrides["allow_outbound"] = allow_outbound
+    if allowed_hosts is not None:
+        policy_overrides["allowed_hosts"] = allowed_hosts
+    if csp_connect_src is not None:
+        policy_overrides["csp_connect_src"] = csp_connect_src
+    if ai_bridge_mode is not None:
+        policy_overrides["ai_bridge_mode"] = ai_bridge_mode
 
     """
 
@@ -660,31 +937,34 @@ async def import_app_package(
 
     if file and file.filename:
 
-        # Handle file upload
-
-        filename = file.filename
-
-        if not (filename.endswith(".zip") or filename.endswith(".perfient-app")):
-
-            raise HTTPException(status_code=400, detail="Uploaded file must be a .zip or .perfient-app archive.")
-
-
-
         with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp_archive:
 
             tmp_path = Path(tmp_archive.name)
 
             try:
 
+                filename = file.filename
+                if not (filename.endswith(".zip") or filename.endswith(".perfient-app")):
+                    raise HTTPException(status_code=400, detail="Uploaded file must be a .zip or .perfient-app archive.")
                 content = await file.read()
-
                 tmp_path.write_bytes(content)
+                fallback_label = Path(filename).stem
 
-                result = app_manager.import_package_from_zip(tmp_path, force=force, override_metadata=override_metadata)
+                result = app_manager.import_package_from_zip(
+                    tmp_path,
+                    force=force,
+                    override_metadata=override_metadata,
+                    policy_overrides=policy_overrides or None,
+                    fallback_name=fallback_label,
+                )
 
                 _sync_box_settings_app_state(result.manifest.id, True)
 
                 return {"ok": True, "app": result}
+
+            except HTTPException:
+
+                raise
 
             except PermissionError as perm_err:
 
@@ -714,7 +994,13 @@ async def import_app_package(
 
         try:
 
-            result = app_manager.import_package_from_directory(target_dir, force=force, override_metadata=override_metadata)
+            result = app_manager.import_package_from_directory(
+                target_dir,
+                force=force,
+                override_metadata=override_metadata,
+                policy_overrides=policy_overrides or None,
+                fallback_name=target_dir.name,
+            )
 
             _sync_box_settings_app_state(result.manifest.id, True)
 
@@ -768,17 +1054,15 @@ async def scan_package_preview(
 
 
 
-            import zipfile
-
-            with zipfile.ZipFile(archive_path, "r") as zf:
-
-                zf.extractall(tmp_dir_path / "extracted")
-
-
-
             extracted = tmp_dir_path / "extracted"
+            from core.apps.github_import import safe_extract_zip
 
-            subdirs = [p for p in extracted.iterdir() if p.is_dir()]
+            try:
+                safe_extract_zip(archive_path, extracted)
+            except PermissionError as exc:
+                raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+            subdirs = [p for p in extracted.iterdir() if p.is_dir() and p.name not in {"__MACOSX"}]
 
             target = subdirs[0] if len(subdirs) == 1 and not (extracted / "perfient.yaml").is_file() else extracted
 

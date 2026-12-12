@@ -22,7 +22,7 @@
 
 
 
-    <link rel="stylesheet" href="/css/style.css?v=2.8.0-apphub">
+    <link rel="stylesheet" href="/css/style.css?v=2.9.0-chat-unread">
 
 
 
@@ -99,6 +99,8 @@
 
 
                     <span class="nav-label">Chat</span>
+
+                    <span class="nav-unread-badge" id="chat-unread-badge" hidden>0</span>
 
 
 
@@ -1709,7 +1711,7 @@ Type any command or use the input prompt below. Press Enter to run.</pre>
 
 
 
-                <iframe class="file-manager-frame" id="file-manager-frame" title="File Manager" src="/browse/"></iframe>
+                <iframe class="file-manager-frame" id="file-manager-frame" title="File Manager" src="about:blank"></iframe>
 
 
 
@@ -1745,12 +1747,6 @@ Type any command or use the input prompt below. Press Enter to run.</pre>
 
 
 
-                            <button type="button" class="hub-button" id="hub-import-package-btn" onclick="openAppPackageImportDialog()" style="background: #0284c7; color: white; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; user-select: none; padding: 7px 14px; border-radius: 6px; font-weight: 500; font-size: 13px; border: none;">
-                                <span>📦 Import App Package</span>
-                            </button>
-
-
-
                             <button class="hub-button" id="hub-create-button" type="button" aria-haspopup="menu" aria-expanded="false">Create <span aria-hidden="true">▾</span></button>
 
 
@@ -1776,22 +1772,6 @@ Type any command or use the input prompt below. Press Enter to run.</pre>
 
 
                                 <button type="button" role="menuitem" data-create-extension="app">App</button>
-
-
-
-                                <label role="menuitem" for="hub-menu-package-file" style="cursor: pointer; display: block; padding: 8px 12px; width: 100%; box-sizing: border-box; text-align: left;">
-
-
-
-                                    <span>📦 Import App Package (.zip)</span>
-
-
-
-                                    <input type="file" id="hub-menu-package-file" accept=".zip,.perfient-app" style="position: fixed; top: -100em; opacity: 0; pointer-events: none;" onchange="handleAppPackageUpload(this)">
-
-
-
-                                </label>
 
 
 
@@ -1891,11 +1871,17 @@ Type any command or use the input prompt below. Press Enter to run.</pre>
 
                             </div>
 
-                            <button type="button" class="hub-button" onclick="openWorkflowCreateDialog()" style="background: #6366f1; color: white; cursor: pointer; white-space: nowrap; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; padding: 7px 16px; border-radius: 6px; border: none;">
+                            <div style="display: flex; gap: 8px; align-items: center; flex-shrink: 0;">
 
-                                <span>⚡ + Create Workflow</span>
+                                <button type="button" class="secondary-btn" id="hub-workflows-refresh-btn" style="padding: 7px 12px; font-size: 12.5px; white-space: nowrap;">🔄 Refresh</button>
 
-                            </button>
+                                <button type="button" class="hub-button" onclick="openWorkflowCreateDialog()" style="background: #6366f1; color: white; cursor: pointer; white-space: nowrap; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; padding: 7px 16px; border-radius: 6px; border: none;">
+
+                                    <span>⚡ + Create Workflow</span>
+
+                                </button>
+
+                            </div>
 
                         </div>
 
@@ -1908,46 +1894,6 @@ Type any command or use the input prompt below. Press Enter to run.</pre>
 
 
                     <div class="app-hub-panel" id="hub-panel-apps" role="tabpanel" aria-labelledby="hub-tab-apps" data-hub-panel="apps" hidden>
-
-
-
-                                                <div class="hub-import-banner" style="background: rgba(2, 132, 199, 0.08); border: 1px dashed #0284c7; border-radius: 10px; padding: 16px 20px; margin-bottom: 20px; display: flex; justify-content: space-between; align-items: center;">
-
-
-
-                            <div>
-
-
-
-                                <h3 style="margin: 0 0 4px 0; font-size: 15px; color: #38bdf8;">📦 Import App Package</h3>
-
-
-
-                                <p style="margin: 0; font-size: 13px; color: #94a3b8;">Install customer-specific apps, agents, workflows, and connectors from a .zip or .perfient-app package.</p>
-
-
-
-                            </div>
-
-
-
-                            <label class="hub-button" for="hub-banner-package-file" style="background: #0284c7; color: white; cursor: pointer; white-space: nowrap; font-weight: 500; display: inline-flex; align-items: center; justify-content: center; padding: 7px 14px; border-radius: 6px;">
-
-
-
-                                <span>Select Package (.zip)</span>
-
-
-
-                                <input type="file" id="hub-banner-package-file" accept=".zip,.perfient-app" style="position: fixed; top: -100em; opacity: 0; pointer-events: none;" onchange="handleAppPackageUpload(this)">
-
-
-
-                            </label>
-
-
-
-                        </div>
 
 
 
@@ -4438,12 +4384,12 @@ Type any command or use the input prompt below. Press Enter to run.</pre>
 
 
                         <!-- App Package Import Dialog -->
-            <dialog class="extension-dialog" id="app-package-import-dialog" aria-labelledby="app-import-title" style="width: min(580px, calc(100% - 24px)); border-radius: 14px; border: 1px solid var(--line); background: var(--bg-surface, #ffffff); box-shadow: 0 20px 45px rgba(0,0,0,0.25);">
+            <dialog class="extension-dialog" id="app-package-import-dialog" aria-labelledby="app-import-title" style="width: min(620px, calc(100% - 24px)); border-radius: 14px; border: 1px solid var(--line); background: var(--bg-surface, #ffffff); box-shadow: 0 20px 45px rgba(0,0,0,0.25);">
                 <div class="extension-form" style="padding: 24px;">
                     <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 12px;">
                         <div>
                             <h2 id="app-import-title" style="margin: 0 0 4px; font-size: 18px; font-weight: 700; color: var(--ink);">📦 Import App Package</h2>
-                            <p style="margin: 0; color: var(--muted); font-size: 13px;">Upload an App Package archive (.zip) or import from a box directory.</p>
+                            <p style="margin: 0; color: var(--muted); font-size: 13px;">Upload any app archive (.zip — Google AI Studio, Lovable, Bolt, Vite/React, Static HTML, or PerfientOS) or import from a box directory.</p>
                         </div>
                         <button type="button" onclick="document.getElementById('app-package-import-dialog').close()" style="border: none; background: transparent; font-size: 20px; line-height: 1; color: var(--muted); cursor: pointer; padding: 4px;">&times;</button>
                     </div>
@@ -4451,13 +4397,41 @@ Type any command or use the input prompt below. Press Enter to run.</pre>
                     <!-- Drag & Drop Zone -->
                     <div id="app-import-dropzone" style="border: 2px dashed #0284c7; border-radius: 12px; background: rgba(2, 132, 199, 0.04); padding: 22px 16px; text-align: center; cursor: pointer; transition: all 0.2s ease; margin: 12px 0;" onclick="document.getElementById('app-import-dialog-file').click()">
                         <div style="font-size: 30px; margin-bottom: 6px;">📦</div>
-                        <div style="font-weight: 600; font-size: 14.5px; color: #0284c7; margin-bottom: 4px;">Drag & drop your package .zip here</div>
+                        <div style="font-weight: 600; font-size: 14.5px; color: #0284c7; margin-bottom: 4px;">Drag & drop your app .zip here</div>
                         <div style="font-size: 12px; color: var(--muted);">or click to browse your computer (.zip, .perfient-app)</div>
                         <div id="app-import-selected-filename" style="margin-top: 8px; font-size: 13px; font-weight: 600; color: #059669; display: none;"></div>
                     </div>
                     <input type="file" id="app-import-dialog-file" accept=".zip,.perfient-app" style="display: none;" onchange="handleAppPackageDialogFileSelect(this)">
 
-                    <!-- Optional path input -->
+                    <!-- Pre-install Detection & Security Consent Card -->
+                    <div id="app-import-inspect-card" style="display: none; background: rgba(2, 132, 199, 0.06); border: 1px solid rgba(2, 132, 199, 0.25); border-radius: 8px; padding: 12px 14px; margin-bottom: 14px;">
+                        <div id="app-import-inspect-summary" style="font-size: 12.5px; line-height: 1.5; margin-bottom: 10px; color: var(--ink, #0f172a);"></div>
+                        <div id="app-import-compat-warning" style="display: none; margin: 8px 0 10px; border: 1px solid rgba(220, 38, 38, 0.35); background: rgba(254, 242, 242, 0.95); border-radius: 6px; padding: 10px 12px; color: #991b1b; font-size: 12.5px; line-height: 1.45;"></div>
+                        <div id="app-import-hazards-list" style="display: none; margin: 8px 0 10px; border: 1px solid rgba(220, 38, 38, 0.25); background: rgba(254, 242, 242, 0.85); border-radius: 6px; padding: 8px 10px;"></div>
+                        <div style="font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px; color: var(--muted); margin-bottom: 8px;">Zero-Trust Access &amp; Egress Consent</div>
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                            <div>
+                                <label style="display: block; font-size: 12px; font-weight: 600; color: var(--ink, #1e293b); margin-bottom: 4px;">Who can access this app</label>
+                                <select id="app-import-access-mode" style="width: 100%; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line, #cbd5e1); font-size: 12.5px;" onchange="document.getElementById('app-import-allowed-users-wrap').style.display = this.value === 'selected_users' ? 'block' : 'none';">
+                                    <option value="all_users">All signed-in Box Users</option>
+                                    <option value="admin_only">Admins Only</option>
+                                    <option value="selected_users">Selected Users Only</option>
+                                </select>
+                            </div>
+                            <div style="display: flex; align-items: flex-end; padding-bottom: 4px;">
+                                <label style="display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--ink, #1e293b); cursor: pointer;">
+                                    <input type="checkbox" id="app-import-outbound">
+                                    Allow external network egress
+                                </label>
+                            </div>
+                        </div>
+                        <div id="app-import-allowed-users-wrap" style="display: none; margin-top: 8px;">
+                            <label style="display: block; font-size: 12px; font-weight: 600; color: var(--ink, #1e293b); margin-bottom: 4px;">Allowed Usernames (comma-separated)</label>
+                            <input type="text" id="app-import-allowed-users" placeholder="alice, bob" style="width: 100%; box-sizing: border-box; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line, #cbd5e1); font-size: 12.5px;">
+                        </div>
+                    </div>
+
+                    <!-- Optional box directory path -->
                     <div style="margin: 10px 0 14px;">
                         <label style="display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 4px;">Or import from a box directory path:</label>
                         <input type="text" id="app-import-dialog-path" placeholder="/path/to/perfientos/data/apps/custom-app" style="width: 100%; box-sizing: border-box; padding: 7px 10px; border-radius: 6px; border: 1px solid var(--line); font-size: 12.5px; font-family: monospace;">
@@ -4498,6 +4472,108 @@ Type any command or use the input prompt below. Press Enter to run.</pre>
                 </div>
             </dialog>
 
+            <!-- App Security & Access Policy Dialog -->
+            <dialog class="extension-dialog" id="app-security-policy-dialog" aria-labelledby="app-policy-title" style="width: min(560px, calc(100% - 24px)); border-radius: 14px; border: 1px solid var(--line); background: var(--bg-surface, #ffffff); box-shadow: 0 20px 45px rgba(0,0,0,0.25);">
+                <div class="extension-form" style="padding: 24px;">
+                    <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 12px;">
+                        <div>
+                            <h2 id="app-policy-title" style="margin: 0 0 4px; font-size: 18px; font-weight: 700; color: var(--ink);">🔒 Security &amp; Access Policy</h2>
+                            <p id="app-policy-subtitle" style="margin: 0; color: var(--muted); font-size: 13px;"></p>
+                        </div>
+                        <button type="button" onclick="document.getElementById('app-security-policy-dialog').close()" style="border: none; background: transparent; font-size: 20px; line-height: 1; color: var(--muted); cursor: pointer; padding: 4px;">&times;</button>
+                    </div>
+                    <input type="hidden" id="app-policy-app-id">
+                    <div id="app-policy-badges" style="margin-bottom: 14px; font-size: 12.5px;"></div>
+                    <div style="display: flex; flex-direction: column; gap: 12px; margin-bottom: 14px;">
+                        <label style="display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600;">
+                            <input type="checkbox" id="app-policy-require-auth" checked>
+                            Require PerfientOS session authentication at Gateway
+                        </label>
+                        <div>
+                            <label style="display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px;">User Access Scope (RBAC)</label>
+                            <select id="app-policy-access-mode" style="width: 100%; padding: 7px 10px; border-radius: 6px; border: 1px solid var(--line); font-size: 13px;" onchange="document.getElementById('app-policy-users-wrap').style.display = this.value === 'selected_users' ? 'block' : 'none';">
+                                <option value="all_users">All Signed-In Box Users</option>
+                                <option value="admin_only">Administrators Only</option>
+                                <option value="selected_users">Selected Users Only</option>
+                            </select>
+                        </div>
+                        <div id="app-policy-users-wrap" style="display: none;">
+                            <label style="display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px;">Allowed Users (comma-separated)</label>
+                            <input type="text" id="app-policy-allowed-users" placeholder="alice, bob" style="width: 100%; box-sizing: border-box; padding: 7px 10px; border-radius: 6px; border: 1px solid var(--line); font-size: 13px;">
+                        </div>
+                        <label style="display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600;">
+                            <input type="checkbox" id="app-policy-outbound">
+                            Allow external outbound network / CSP connect-src
+                        </label>
+                        <div>
+                            <label style="display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px;">Allowed External Hosts (optional, comma-separated)</label>
+                            <input type="text" id="app-policy-allowed-hosts" placeholder="api.example.com" style="width: 100%; box-sizing: border-box; padding: 7px 10px; border-radius: 6px; border: 1px solid var(--line); font-size: 13px;">
+                        </div>
+                        <div>
+                            <label style="display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px;">AI Bridge Mode (Brokered Local / Cloud Access)</label>
+                            <select id="app-policy-ai-bridge" style="width: 100%; padding: 7px 10px; border-radius: 6px; border: 1px solid var(--line); font-size: 13px;">
+                                <option value="none">None (Disabled)</option>
+                                <option value="local_only">Local Box AI Only (Lemonade / Ollama)</option>
+                                <option value="cloud_sanitized">Cloud Router + PII Sanitizer</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label style="display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px;">OS &amp; Shared Folders — Read-Only (comma-separated)</label>
+                            <div style="display: flex; gap: 6px; align-items: center;">
+                                <input type="text" id="app-policy-storage-read" placeholder="/, /home/user, /mnt/storage, Documents" style="flex: 1; box-sizing: border-box; padding: 7px 10px; border-radius: 6px; border: 1px solid var(--line); font-size: 13px;">
+                                <button type="button" class="hub-button secondary" onclick="openAppOsFolderPicker('read')" style="padding: 6px 10px; font-size: 12px; white-space: nowrap;">📁 Browse OS…</button>
+                            </div>
+                        </div>
+                        <div>
+                            <label style="display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px;">OS &amp; Storage Folders — Read-Write (comma-separated)</label>
+                            <div style="display: flex; gap: 6px; align-items: center;">
+                                <input type="text" id="app-policy-storage-write" placeholder="/app-data/my-app, /mnt/storage/output, /:/srv" style="flex: 1; box-sizing: border-box; padding: 7px 10px; border-radius: 6px; border: 1px solid var(--line); font-size: 13px;">
+                                <button type="button" class="hub-button secondary" onclick="openAppOsFolderPicker('write')" style="padding: 6px 10px; font-size: 12px; white-space: nowrap;">📁 Browse OS…</button>
+                            </div>
+                            <div style="font-size: 11px; color: var(--muted); margin-top: 4px;">Select any OS directory starting from <code>/</code> (or a Perfient shared folder). Use <code>source:target</code> to mount into a specific container path.</div>
+                        </div>
+                        <div id="app-policy-secrets-wrap" style="border-top: 1px solid var(--line); padding-top: 10px;">
+                            <div style="font-size: 12px; font-weight: 700; margin-bottom: 6px;">Encrypted Environment Secrets (.env)</div>
+                            <div id="app-policy-secrets-list" style="display: flex; flex-direction: column; gap: 6px;"></div>
+                            <div style="display: flex; gap: 6px; margin-top: 8px;">
+                                <input type="text" id="app-policy-new-secret-key" placeholder="NEW_ENV_KEY" style="flex: 1; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); font-size: 12px; font-family: monospace;">
+                                <input type="password" id="app-policy-new-secret-val" placeholder="Secret value" style="flex: 1; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); font-size: 12px;">
+                            </div>
+                        </div>
+                    </div>
+                    <div id="app-policy-status" style="margin-bottom: 12px; font-size: 12.5px; min-height: 18px;"></div>
+                    <div class="modal-actions" style="display: flex; justify-content: flex-end; gap: 10px;">
+                        <button type="button" class="hub-button secondary" onclick="document.getElementById('app-security-policy-dialog').close()">Cancel</button>
+                        <button type="button" id="app-policy-save-btn" class="hub-button" style="background: #0284c7; color: white;" onclick="saveAppSecurityPolicy()">Save Policy</button>
+                    </div>
+                </div>
+            </dialog>
+
+            <!-- OS Folder Picker Dialog (starting from /) -->
+            <dialog class="extension-dialog" id="app-os-folder-picker-dialog" aria-labelledby="app-os-folder-picker-title" style="width: min(520px, calc(100% - 24px)); border-radius: 14px; border: 1px solid var(--line); background: var(--bg-surface, #ffffff); box-shadow: 0 20px 45px rgba(0,0,0,0.28);">
+                <div class="extension-form" style="padding: 20px;">
+                    <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 10px;">
+                        <div>
+                            <h2 id="app-os-folder-picker-title" style="margin: 0 0 2px; font-size: 16px; font-weight: 700; color: var(--ink);">📁 Select OS Folder</h2>
+                            <p id="app-os-folder-picker-subtitle" style="margin: 0; color: var(--muted); font-size: 12.5px;">Browse any OS directory starting from <code>/</code>.</p>
+                        </div>
+                        <button type="button" onclick="document.getElementById('app-os-folder-picker-dialog').close()" style="border: none; background: transparent; font-size: 20px; line-height: 1; color: var(--muted); cursor: pointer; padding: 4px;">&times;</button>
+                    </div>
+                    <div style="display: flex; gap: 6px; margin-bottom: 8px;">
+                        <input type="text" id="app-os-folder-path-input" value="/" style="flex: 1; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--line); font-size: 12.5px; font-family: monospace;" onkeydown="if (event.key === 'Enter') { event.preventDefault(); loadAppOsFolderPicker(this.value); }">
+                        <button type="button" class="hub-button secondary" onclick="loadAppOsFolderPicker(document.getElementById('app-os-folder-path-input').value)" style="padding: 6px 12px; font-size: 12px;">Go</button>
+                    </div>
+                    <div style="border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--bg-surface, #ffffff);">
+                        <div style="padding: 6px 10px; font-size: 11.5px; font-weight: 700; color: var(--muted); background: var(--surface, #f8fafc); border-bottom: 1px solid var(--line);">Name</div>
+                        <div id="app-os-folder-list" style="max-height: 320px; overflow-y: auto; display: flex; flex-direction: column;"></div>
+                    </div>
+                    <div id="app-os-folder-picker-status" style="margin-top: 8px; font-size: 12px; min-height: 16px; color: var(--muted);"></div>
+                    <div class="modal-actions" style="display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 12px;">
+                        <button type="button" id="app-os-folder-select-current-btn" class="hub-button" style="background: #0284c7; color: white; font-size: 12.5px;" onclick="grantCurrentAppOsFolder()">Grant Current Folder (/)</button>
+                        <button type="button" class="hub-button secondary" onclick="document.getElementById('app-os-folder-picker-dialog').close()">Done</button>
+                    </div>
+                </div>
+            </dialog>
 
 
 
@@ -5391,6 +5467,10 @@ Type any command or use the input prompt below. Press Enter to run.</pre>
 
 
                             <h3 style="font-size: 13px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin: 0;">Execution History & Approval Queue</h3>
+
+
+
+                            <button type="button" class="secondary-btn" id="workflows-clear-executions-btn" style="padding: 5px 11px; font-size: 12px; color: #dc2626; border-color: #fecaca;">🗑️ Clear History</button>
 
 
 
@@ -9825,6 +9905,10 @@ Type any command or use the input prompt below. Press Enter to run.</pre>
 
 
 
+            <input type="text" name="username" autocomplete="username" style="display: none;" aria-hidden="true" tabindex="-1" />
+
+
+
             <input type="hidden" id="user-password-target-user" />
 
 
@@ -10497,6 +10581,10 @@ Type any command or use the input prompt below. Press Enter to run.</pre>
 
 
 
+            <input type="text" name="username" autocomplete="username" style="display: none;" aria-hidden="true" tabindex="-1" />
+
+
+
             <div class="connection-field" style="margin: 0;">
 
 
@@ -10569,25 +10657,25 @@ Type any command or use the input prompt below. Press Enter to run.</pre>
 
 
 
-    <script src="/js/common.js?v=2.8.6-agent-chat-tracking"></script>
+    <script src="/js/common.js?v=2.9.2-chat-unread"></script>
 
-    <script src="/js/files.js"></script>
+    <script src="/js/files.js?v=2.9.1-idempotent" data-app-id="files"></script>
 
-    <script src="/js/photos.js"></script>
+    <script src="/js/photos.js" data-app-id="photos"></script>
 
-    <script src="/js/hub.js?v=2.9.0-runtime-agents"></script>
+    <script src="/js/hub.js?v=2.14.1-workflow-inputs"></script>
 
     <script src="/js/settings.js?v=2.9.0-i18n"></script>
 
-    <script src="/js/chat.js?v=2.9.0-markdown-tz"></script>
+    <script src="/js/chat.js?v=2.9.5-chat-unread" data-app-id="chat"></script>
 
-    <script src="/js/code_studio.js?v=2.9.0-tz"></script>
+    <script src="/js/code_studio.js?v=2.9.0-tz" data-app-id="code"></script>
 
     <script src="/js/dashboard.js"></script>
 
-    <script src="/js/workflows.js"></script>
+    <script src="/js/workflows.js?v=2.9.7-workflow-inputs"></script>
 
-    <script src="/js/customer_support.js"></script>
+    <script src="/js/customer_support.js" data-app-id="customer-support"></script>
 
     <script src="/js/watchdog.js"></script>
 

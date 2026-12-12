@@ -438,7 +438,7 @@ def list_extensions():
                     (pkg_root / frontend_entry).is_file()
                     if frontend_entry
                     else (pkg_root / "frontend" / "index.html").is_file()
-                )
+                ) or (getattr(pkg.manifest, "trust_tier", "") == "isolated_container")
 
                 all_apps.append({
 
@@ -502,6 +502,38 @@ def list_extensions():
 
 
                     "security_score": pkg.security_report.score,
+
+
+
+                    "trust_tier": getattr(pkg.manifest, "trust_tier", "native_verified") or "native_verified",
+
+
+
+                    "archetype": getattr(pkg.manifest, "archetype", "native_perfient") or "native_perfient",
+
+
+
+                    "auto_adapted": bool(getattr(pkg.manifest, "auto_adapted", False)),
+
+
+
+                    "source_framework": getattr(pkg.manifest, "source_framework", "") or "",
+
+
+
+                    "access_mode": getattr(getattr(pkg.permissions, "access", None), "access_mode", "all_users"),
+
+
+
+                    "require_auth": bool(getattr(getattr(pkg.permissions, "access", None), "require_auth", True)),
+
+
+
+                    "outbound_network": bool(getattr(getattr(pkg.permissions, "network", None), "outbound", False)),
+
+
+
+                    "ai_bridge_mode": str(getattr(pkg.permissions, "ai_bridge_mode", "none") or "none"),
 
 
 
@@ -1034,7 +1066,7 @@ Role: <Describe the agent's responsibilities>
 Available built-in tools (only use allowed tool IDs):
 - Filesystem: list_files, search_files, read_file, file_info, count_image_files
 - Documents / RAG: index_documents, search_documents, read_document, list_documents
-- Email / Comms: sync_inbox, read_inbox_emails, get_inbox_email, send_email, list_email_messages
+- Email / Comms: list_email_accounts, sync_inbox, read_inbox_emails, get_inbox_email, send_email, list_email_messages, list_whatsapp_accounts, send_whatsapp, read_whatsapp_messages, sync_whatsapp
 
 Created agents are stored under `data/agents/<agent-id>/` (`agent.yaml` + `prompt.md`).
 
@@ -1385,8 +1417,9 @@ class InterconnectionToggleRequest(BaseModel):
 
 
 DEFAULT_PLUGIN_CAPABILITIES = {
-    "imap-engine": ["sync_inbox", "read_inbox_emails", "get_inbox_email", "mark_as_read"],
+    "imap-engine": ["list_email_accounts", "sync_inbox", "read_inbox_emails", "get_inbox_email", "mark_as_read"],
     "postfix-smtp": ["send_email", "list_email_messages", "verify_mta", "flush_queue"],
+    "whatsapp-gateway": ["list_whatsapp_accounts", "send_whatsapp", "read_whatsapp_messages", "sync_whatsapp"],
     "email-dispatch": ["send_ticket_update", "dispatch_survey", "notify_customer"],
     "webhook-bridge": ["forward_event", "sync_crm_ticket", "ping_endpoint"],
     "exif-enrichment-service": ["parse_exif", "extract_gps", "read_lens_data"],
@@ -1412,13 +1445,19 @@ DEFAULT_PLUGIN_INTERCONNECTIONS = {
         "apps": ["communication-hub", "customer-support"],
         "agents": ["comms-specialist", "support-specialist"],
         "skills": ["email-inbox-triage", "ticket-triage"],
-        "workflows": ["email-inbox-sync"]
+        "workflows": ["comm-hub-intelligence"]
     },
     "postfix-smtp": {
         "apps": ["communication-hub", "customer-support"],
         "agents": ["support-specialist", "comms-specialist"],
         "skills": ["escalation-policy"],
         "workflows": ["customer-support-followup"]
+    },
+    "whatsapp-gateway": {
+        "apps": ["communication-hub", "customer-support"],
+        "agents": ["comms-specialist", "support-specialist"],
+        "skills": ["email-inbox-triage", "ticket-triage"],
+        "workflows": ["comm-hub-intelligence"]
     },
     "email-dispatch": {
         "apps": ["customer-support", "communication-hub"],
@@ -1870,12 +1909,17 @@ def get_interconnections():
         {"id": "read_file", "name": "Read File Content", "category": "Filesystem"},
         {"id": "file_info", "name": "File Metadata Info", "category": "Filesystem"},
         {"id": "count_image_files", "name": "Count Image Files", "category": "Filesystem"},
-        # Communication Hub / Inbound IMAP & Outbound SMTP tools
+        # Communication Hub / Multi-Account Email & WhatsApp tools
+        {"id": "list_email_accounts", "name": "List Email Accounts", "category": "Communication"},
         {"id": "sync_inbox", "name": "Sync IMAP Inbox", "category": "Communication"},
         {"id": "read_inbox_emails", "name": "Read Inbox Emails", "category": "Communication"},
         {"id": "get_inbox_email", "name": "Get Inbox Email Content", "category": "Communication"},
         {"id": "send_email", "name": "Send / Queue Outbound Email", "category": "Communication"},
         {"id": "list_email_messages", "name": "List Sent / Queued Emails", "category": "Communication"},
+        {"id": "list_whatsapp_accounts", "name": "List WhatsApp Accounts", "category": "Communication"},
+        {"id": "send_whatsapp", "name": "Send / Queue WhatsApp Message", "category": "Communication"},
+        {"id": "read_whatsapp_messages", "name": "Read WhatsApp Messages", "category": "Communication"},
+        {"id": "sync_whatsapp", "name": "Sync WhatsApp Messages", "category": "Communication"},
     ]
     for p in all_plugins:
         core_tools.append({
@@ -2265,3 +2309,136 @@ def connect_plugin(plugin_id: str, request: Request, payload: ExtensionActionReq
     server._require_app_hub_session(request)
     server._save_plugin_connected_state(plugin_id, True)
     return {"ok": True, "connected": True, "bundled": True}
+
+
+async def _read_json_or_form(request: Request) -> tuple[dict, Any]:
+    """Parse either application/json or multipart/form-data payload."""
+    ctype = (request.headers.get("content-type") or "").lower()
+    if "application/json" in ctype:
+        body = await request.json()
+        return (body if isinstance(body, dict) else {}), None
+    form = await request.form()
+    data: dict = {}
+    upload = None
+    for k, v in form.multi_items():
+        if hasattr(v, "read") and hasattr(v, "filename"):
+            upload = v
+        else:
+            data[k] = v
+    return data, upload
+
+
+@router.post("/api/extensions/import/skill")
+async def import_open_standard_skill(request: Request):
+    """Import a skill from standard SKILL.md text/file, .zip archive, or GitHub URL."""
+    server._require_app_hub_session(request)
+    from core.extensions_importer import import_standard_skill
+
+    data, upload = await _read_json_or_form(request)
+    raw_text = str(data.get("raw_text") or "")
+    zip_bytes = None
+    filename = str(data.get("filename") or "SKILL.md")
+    if upload is not None:
+        filename = upload.filename or filename
+        content = await upload.read()
+        if filename.lower().endswith(".zip"):
+            zip_bytes = content
+        else:
+            raw_text = content.decode("utf-8", errors="replace")
+
+    try:
+        return import_standard_skill(
+            raw_text=raw_text,
+            zip_bytes=zip_bytes,
+            repo_url=str(data.get("repo_url") or ""),
+            agent_id=str(data.get("agent_id") or "general"),
+            filename=filename,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/api/extensions/import/plugin")
+async def import_open_standard_plugin(request: Request):
+    """Import a plugin from MCP Server URL, mcp.json, or OpenAPI JSON/YAML."""
+    server._require_app_hub_session(request)
+    from core.extensions_importer import import_standard_plugin
+
+    data, upload = await _read_json_or_form(request)
+    openapi_spec = str(data.get("openapi_spec") or "")
+    mcp_json = str(data.get("mcp_json") or "")
+    if upload is not None:
+        raw_up = (await upload.read()).decode("utf-8", errors="replace")
+        if "mcpServers" in raw_up:
+            mcp_json = raw_up
+        else:
+            openapi_spec = raw_up
+
+    raw_agents = data.get("agent_ids")
+    if isinstance(raw_agents, str):
+        agent_ids = [a.strip() for a in raw_agents.split(",") if a.strip()]
+    elif isinstance(raw_agents, list):
+        agent_ids = [str(a).strip() for a in raw_agents if str(a).strip()]
+    else:
+        agent_ids = ["general"]
+
+    raw_outbound = data.get("allow_outbound", True)
+    allow_outbound = raw_outbound if isinstance(raw_outbound, bool) else str(raw_outbound).lower() not in {"false", "0", "no"}
+
+    try:
+        return import_standard_plugin(
+            mcp_url=str(data.get("mcp_url") or ""),
+            mcp_json=mcp_json,
+            openapi_spec=openapi_spec,
+            name=str(data.get("name") or ""),
+            plugin_id=str(data.get("id") or data.get("plugin_id") or ""),
+            description=str(data.get("description") or ""),
+            agent_ids=agent_ids,
+            allow_outbound=allow_outbound,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/api/extensions/import/agent")
+async def import_open_standard_agent(request: Request):
+    """Import an agent from AGENT.md/YAML or open form + external HTTP endpoint + RBAC."""
+    server._require_app_hub_session(request)
+    from core.extensions_importer import import_standard_agent
+
+    data, upload = await _read_json_or_form(request)
+    raw_text = str(data.get("raw_text") or "")
+    if upload is not None:
+        raw_text = (await upload.read()).decode("utf-8", errors="replace")
+
+    def _split_list(val):
+        if val is None:
+            return None
+        if isinstance(val, list):
+            return [str(x).strip() for x in val if str(x).strip()]
+        return [x.strip() for x in str(val).split(",") if x.strip()]
+
+    try:
+        return import_standard_agent(
+            raw_text=raw_text,
+            name=str(data.get("name") or ""),
+            agent_id=str(data.get("id") or data.get("agent_id") or ""),
+            description=str(data.get("description") or ""),
+            instructions=str(data.get("instructions") or ""),
+            icon=str(data.get("icon") or "🤖"),
+            external_endpoint=str(data.get("external_endpoint") or ""),
+            external_api_key=str(data.get("external_api_key") or ""),
+            external_model=str(data.get("external_model") or ""),
+            tools=_split_list(data.get("tools")),
+            skills=_split_list(data.get("skills")),
+            access_mode=str(data.get("access_mode") or "all_users"),
+            allowed_users=_split_list(data.get("allowed_users")),
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

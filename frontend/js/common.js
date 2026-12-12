@@ -96,6 +96,16 @@
             if (document.querySelector('script[data-app-id="' + appId + '"]')) {
                 return Promise.resolve();
             }
+            const cleanTargetName = String(scriptPath || '').split('?')[0].split('/').pop();
+            if (cleanTargetName) {
+                const alreadyLoaded = Array.from(document.querySelectorAll('script[src]')).some((el) => {
+                    const srcName = (el.getAttribute('src') || '').split('?')[0].split('/').pop();
+                    return srcName && srcName === cleanTargetName;
+                });
+                if (alreadyLoaded) {
+                    return Promise.resolve();
+                }
+            }
             return new Promise((resolve) => {
                 const script = document.createElement('script');
                 script.dataset.appId = appId;
@@ -226,6 +236,9 @@
             document.getElementById('chat-view')?.classList.toggle('active', showChat);
             if (showChat && typeof window.loadAppScript === 'function') {
                 window.loadAppScript('chat', '/apps/chat/chat.js');
+            }
+            if (showChat && typeof window.onChatViewActivated === 'function') {
+                window.onChatViewActivated();
             }
             document.getElementById('dashboard-view')?.classList.toggle('active', showDash);
             if (showDash && typeof window.loadDashboardData === 'function') {

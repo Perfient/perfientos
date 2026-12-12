@@ -70,31 +70,193 @@ function openAppPackageImportDialog() {
     if (statusDiv) { statusDiv.textContent = ''; statusDiv.className = ''; }
     const selectedLabel = document.getElementById('app-import-selected-filename');
     if (selectedLabel) { selectedLabel.textContent = ''; selectedLabel.style.display = 'none'; }
+    const inspectCard = document.getElementById('app-import-inspect-card');
+    if (inspectCard) inspectCard.style.display = 'none';
+    const inspectSummary = document.getElementById('app-import-inspect-summary');
+    if (inspectSummary) inspectSummary.innerHTML = '';
+    const hazardsListEl = document.getElementById('app-import-hazards-list');
+    if (hazardsListEl) { hazardsListEl.style.display = 'none'; hazardsListEl.innerHTML = ''; }
+    const compatEl = document.getElementById('app-import-compat-warning');
+    if (compatEl) { compatEl.style.display = 'none'; compatEl.innerHTML = ''; }
+    const submitBtn = document.getElementById('app-import-submit-btn');
+    if (submitBtn) { submitBtn.disabled = false; submitBtn.style.opacity = ''; submitBtn.title = ''; }
+    const accessModeSel = document.getElementById('app-import-access-mode');
+    if (accessModeSel) accessModeSel.value = 'all_users';
+    const allowedUsersWrap = document.getElementById('app-import-allowed-users-wrap');
+    if (allowedUsersWrap) allowedUsersWrap.style.display = 'none';
+    const allowedUsersInput = document.getElementById('app-import-allowed-users');
+    if (allowedUsersInput) allowedUsersInput.value = '';
+    const outboundCheck = document.getElementById('app-import-outbound');
+    if (outboundCheck) outboundCheck.checked = false;
     if (typeof dialog.showModal === 'function') dialog.showModal();
     else dialog.setAttribute('open', '');
 }
 window.openAppPackageImportDialog = openAppPackageImportDialog;
 
-function handleAppPackageDialogFileSelect(input) {
+function formatTrustTierLabel(tier) {
+    if (tier === 'incompatible') return '⛔ Incompatible';
+    if (tier === 'static_sandbox') return '🛡️ Static Sandbox';
+    if (tier === 'isolated_container') return '📦 Isolated Container';
+    return '✓ Native Verified';
+}
+
+function renderAppInspectResult(data, fallbackTitle = '') {
+    const nameInput = document.getElementById('app-import-name');
+    const verInput = document.getElementById('app-import-version');
+    const descInput = document.getElementById('app-import-description');
+    const inspectCard = document.getElementById('app-import-inspect-card');
+    const inspectSummary = document.getElementById('app-import-inspect-summary');
+    const statusDiv = document.getElementById('app-import-status');
+
+    const p = data.profile || {};
+    const rep = data.security_report || {};
+    const isCompatible = p.compatible !== false && p.compatibility_status !== 'incompatible';
+    const compatIssues = Array.isArray(p.compatibility_issues) ? p.compatibility_issues : [];
+
+    if (nameInput && (p.name || fallbackTitle)) nameInput.value = p.name || fallbackTitle;
+    if (verInput && p.version) verInput.value = p.version;
+    if (descInput && p.description) descInput.value = p.description;
+    if (inspectCard && inspectSummary) {
+        const envVars = Array.isArray(p.detected_env_vars) && p.detected_env_vars.length
+            ? `<br><strong>Detected Env Keys:</strong> ${escapeHtml(p.detected_env_vars.join(', '))}`
+            : '';
+        const buildNote = p.needs_build
+            ? ' · Builds in sandboxed container'
+            : (p.trust_tier === 'isolated_container' ? ' · Hardened isolated container + scale-to-zero' : '');
+        const compatBadge = isCompatible
+            ? `<br><strong>Compatibility:</strong> <span style="color:#059669;font-weight:600;">✓ Compatible with Perfient architecture</span>`
+            : `<br><strong>Compatibility:</strong> <span style="color:#b91c1c;font-weight:700;">⛔ Not compatible with Perfient architecture</span>`;
+        inspectSummary.innerHTML =
+            `<strong>Detected:</strong> ${escapeHtml(p.source_framework || p.archetype)} · ` +
+            `<strong>${escapeHtml(formatTrustTierLabel(p.trust_tier))}</strong>${escapeHtml(buildNote)}` +
+            compatBadge +
+            `<br><strong>Pre-Install Audit:</strong> ${escapeHtml(String(rep.score ?? 100))}/100 (${escapeHtml(String(rep.status || 'verified').toUpperCase())})` +
+            envVars;
+        inspectCard.style.display = 'block';
+    }
+
+    const compatEl = document.getElementById('app-import-compat-warning');
+    if (compatEl) {
+        if (!isCompatible) {
+            const reasonsList = compatIssues.length
+                ? `<ul style="margin: 6px 0 6px 18px; padding: 0;">${compatIssues.map(issue => `<li>${escapeHtml(issue)}</li>`).join('')}</ul>`
+                : (p.incompatibility_reason ? `<div style="margin-top: 4px;">${escapeHtml(p.incompatibility_reason)}</div>` : '');
+            compatEl.innerHTML =
+                `<div style="font-weight: 700;">⛔ This app is not compatible with Perfient architecture</div>` +
+                reasonsList +
+                `<div style="font-size: 11.5px; color: #7f1d1d; margin-top: 4px;">PerfientOS hosts web apps (static HTML/Vite/React SPAs) and Linux Docker, Node.js, or Python web servers. Native desktop/mobile apps, browser extensions, and CLI-only repositories cannot run inside PerfientOS.</div>`;
+            compatEl.style.display = 'block';
+        } else {
+            compatEl.style.display = 'none';
+            compatEl.innerHTML = '';
+        }
+    }
+
+    const submitBtn = document.getElementById('app-import-submit-btn');
+    if (submitBtn) {
+        submitBtn.disabled = !isCompatible;
+        submitBtn.style.opacity = isCompatible ? '' : '0.5';
+        submitBtn.title = isCompatible ? '' : 'This app is not compatible with Perfient architecture';
+    }
+
+    const hazards = Array.isArray(rep.hazards) ? rep.hazards : [];
+    const hazardsListEl = document.getElementById('app-import-hazards-list');
+    if (hazardsListEl) {
+        if (hazards.length > 0) {
+            const criticalCount = hazards.filter(h => String(h.severity || '').toLowerCase() === 'critical').length;
+            const warningCount = hazards.length - criticalCount;
+            const maxVisible = 30;
+            const visibleItems = hazards.slice(0, maxVisible).map(h => {
+                const sev = String(h.severity || 'warning').toLowerCase();
+                const badgeBg = sev === 'critical' ? '#dc2626' : '#d97706';
+                const loc = h.file ? (h.line ? `${h.file}:${h.line}` : h.file) : 'unknown';
+                const remediationHtml = h.remediation
+                    ? `<div style="color: #475569; font-size: 11px; margin-top: 2px;">Fix: ${escapeHtml(h.remediation)}</div>`
+                    : '';
+                return `<div style="border-bottom: 1px solid rgba(220, 38, 38, 0.12); padding-bottom: 5px; font-size: 11.5px; line-height: 1.4;">
+                    <div>
+                        <span style="display: inline-block; background: ${badgeBg}; color: #fff; font-weight: 700; font-size: 10px; padding: 1px 5px; border-radius: 4px; text-transform: uppercase;">${escapeHtml(sev)}</span>
+                        <span style="font-weight: 600; color: #334155; margin-left: 4px;">${escapeHtml(h.category || 'security')}</span>
+                        <code style="margin-left: 6px; font-size: 11px; color: #0f172a;">${escapeHtml(loc)}</code>
+                    </div>
+                    <div style="color: #991b1b; margin-top: 2px;">${escapeHtml(h.description || 'Security hazard detected')}</div>
+                    ${remediationHtml}
+                </div>`;
+            }).join('');
+            const extraNote = hazards.length > maxVisible
+                ? `<div style="font-size: 11.5px; font-weight: 600; color: #991b1b; padding-top: 4px;">… and ${hazards.length - maxVisible} more hazard(s).</div>`
+                : '';
+            hazardsListEl.innerHTML =
+                `<div style="font-size: 12px; font-weight: 700; color: #991b1b; margin-bottom: 6px;">` +
+                `Security Hazards Found (${hazards.length}): ${criticalCount} critical, ${warningCount} warning` +
+                `</div>` +
+                `<div style="max-height: 180px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px;">` +
+                `${visibleItems}${extraNote}</div>`;
+            hazardsListEl.style.display = 'block';
+        } else {
+            hazardsListEl.style.display = 'none';
+            hazardsListEl.innerHTML = '';
+        }
+    }
+
+    if (statusDiv) {
+        if (!isCompatible) {
+            statusDiv.textContent = '⛔ This app is not compatible with Perfient architecture.';
+            statusDiv.style.color = '#dc2626';
+        } else {
+            statusDiv.textContent = rep.passed === false
+                ? `⚠️ Security scan found ${hazards.length} hazard(s). Review the details above before importing.`
+                : '✓ Security audit passed. Ready to build & install.';
+            statusDiv.style.color = rep.passed === false ? '#d97706' : '#059669';
+        }
+    }
+}
+
+async function handleAppPackageDialogFileSelect(input) {
     const file = input.files?.[0];
     if (!file) return;
+    const compatEl = document.getElementById('app-import-compat-warning');
+    if (compatEl) { compatEl.style.display = 'none'; compatEl.innerHTML = ''; }
+    const submitBtn = document.getElementById('app-import-submit-btn');
+    if (submitBtn) { submitBtn.disabled = false; submitBtn.style.opacity = ''; submitBtn.title = ''; }
     const selectedLabel = document.getElementById('app-import-selected-filename');
     if (selectedLabel) {
         selectedLabel.textContent = `Selected: ${file.name} (${Math.round(file.size / 1024)} KB)`;
         selectedLabel.style.display = 'block';
     }
     const nameInput = document.getElementById('app-import-name');
+    const verInput = document.getElementById('app-import-version');
+    const statusDiv = document.getElementById('app-import-status');
+
+    if (statusDiv) {
+        statusDiv.textContent = 'Inspecting package structure and running security audit...';
+        statusDiv.style.color = '#0284c7';
+    }
+
+    try {
+        const fd = new FormData();
+        fd.append('file', file);
+        const res = await fetch('/api/apps/inspect', { method: 'POST', body: fd });
+        const data = await res.json();
+        if (res.ok && data.profile) {
+            renderAppInspectResult(data);
+            return;
+        }
+    } catch (err) {
+        console.debug('Package inspect fallback:', err);
+    }
+
     if (nameInput && !nameInput.value.trim()) {
         let base = file.name.replace(/\.(zip|perfient-app)$/i, '');
         base = base.replace(/-v?\d+(\.\d+)*$/i, '').replace(/[-_]/g, ' ');
         nameInput.value = base.split(' ').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
     }
-    const verInput = document.getElementById('app-import-version');
     if (verInput && !verInput.value.trim()) {
         const m = file.name.match(/v?(\d+\.\d+(\.\d+)?)/i);
         if (m) verInput.value = m[1];
         else verInput.value = '1.0.0';
     }
+    if (statusDiv) statusDiv.textContent = '';
 }
 window.handleAppPackageDialogFileSelect = handleAppPackageDialogFileSelect;
 
@@ -113,8 +275,8 @@ async function submitAppPackageImport() {
     const statusDiv = document.getElementById('app-import-status');
     const prevText = submitBtn ? submitBtn.textContent : 'Import & Verify Package';
 
-    if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Auditing & Importing...'; }
-    if (statusDiv) { statusDiv.textContent = 'Auditing package security and registering components...'; statusDiv.style.color = '#0284c7'; }
+    if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Building, Auditing & Importing...'; }
+    if (statusDiv) { statusDiv.textContent = 'Auditing package security, building bundle/container (if needed), and applying Zero-Trust policy...'; statusDiv.style.color = '#0284c7'; }
 
     try {
         const formData = new FormData();
@@ -125,11 +287,17 @@ async function submitAppPackageImport() {
         const version = document.getElementById('app-import-version')?.value?.trim();
         const description = document.getElementById('app-import-description')?.value?.trim();
         const releaseNotes = document.getElementById('app-import-release-notes')?.value?.trim();
+        const accessMode = document.getElementById('app-import-access-mode')?.value;
+        const allowedUsers = document.getElementById('app-import-allowed-users')?.value?.trim();
+        const allowOutbound = Boolean(document.getElementById('app-import-outbound')?.checked);
 
         if (name) formData.append('name', name);
         if (version) formData.append('version', version);
         if (description) formData.append('description', description);
         if (releaseNotes) formData.append('release_notes', releaseNotes);
+        if (accessMode) formData.append('access_mode', accessMode);
+        if (allowedUsers) formData.append('allowed_users', allowedUsers);
+        formData.append('allow_outbound', allowOutbound ? 'true' : 'false');
 
         const res = await fetch('/api/apps/import', { method: 'POST', body: formData });
         const json = await res.json();
@@ -139,12 +307,13 @@ async function submitAppPackageImport() {
         const rep = app.security_report || {};
         const score = rep.score ?? 100;
         const secStatus = (rep.status || 'verified').toUpperCase();
+        const tierLabel = formatTrustTierLabel(app.manifest?.trust_tier);
 
         document.getElementById('app-package-import-dialog')?.close();
 
         alert(
             `✅ App '${app.manifest?.name || name || app.id}' imported successfully!\n\n` +
-            `🛡️ Security Score: ${score}/100 (${secStatus})\n` +
+            `${tierLabel} · Score: ${score}/100 (${secStatus})\n` +
             `📦 Bundled Components: ${app.agents_count || 0} Agents, ${app.skills_count || 0} Skills, ${app.workflows_count || 0} Workflows\n\n` +
             `The app is now integrated into App Hub.`
         );
@@ -161,6 +330,307 @@ async function submitAppPackageImport() {
     }
 }
 window.submitAppPackageImport = submitAppPackageImport;
+
+async function openAppSecurityPolicyDialog(appId, appName) {
+    const dialog = document.getElementById('app-security-policy-dialog');
+    if (!dialog) return;
+    document.getElementById('app-policy-app-id').value = appId;
+    document.getElementById('app-policy-subtitle').textContent = `Zero-Trust Gateway, RBAC & Egress policy for ${appName || appId}`;
+    const statusEl = document.getElementById('app-policy-status');
+    statusEl.textContent = 'Loading policy...';
+    statusEl.style.color = '#0284c7';
+    if (typeof dialog.showModal === 'function') dialog.showModal();
+    else dialog.setAttribute('open', '');
+
+    try {
+        const [res, secRes] = await Promise.all([
+            fetch(`/api/apps/${encodeURIComponent(appId)}/policy`),
+            fetch(`/api/apps/${encodeURIComponent(appId)}/secrets`),
+        ]);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+        const perms = data.permissions || {};
+        const access = perms.access || {};
+        const net = perms.network || {};
+        document.getElementById('app-policy-badges').innerHTML =
+            `<strong>${escapeHtml(formatTrustTierLabel(data.trust_tier))}</strong> · ` +
+            `Archetype: <code>${escapeHtml(data.archetype || 'native_perfient')}</code>` +
+            (data.security_report ? ` · Audit: ${escapeHtml(String(data.security_report.score ?? 100))}/100` : '');
+        document.getElementById('app-policy-require-auth').checked = access.require_auth !== false;
+        const mode = access.access_mode || 'all_users';
+        document.getElementById('app-policy-access-mode').value = mode;
+        document.getElementById('app-policy-users-wrap').style.display = mode === 'selected_users' ? 'block' : 'none';
+        document.getElementById('app-policy-allowed-users').value = (access.allowed_users || []).join(', ');
+        document.getElementById('app-policy-outbound').checked = Boolean(net.outbound);
+        document.getElementById('app-policy-allowed-hosts').value = (net.allowed_hosts || []).join(', ');
+        const bridgeSel = document.getElementById('app-policy-ai-bridge');
+        if (bridgeSel) bridgeSel.value = perms.ai_bridge_mode || 'none';
+        const storage = perms.storage || {};
+        const sReadEl = document.getElementById('app-policy-storage-read');
+        const sWriteEl = document.getElementById('app-policy-storage-write');
+        if (sReadEl) sReadEl.value = (storage.read || []).join(', ');
+        if (sWriteEl) sWriteEl.value = (storage.write || []).join(', ');
+
+        const secretsListEl = document.getElementById('app-policy-secrets-list');
+        if (secretsListEl) {
+            secretsListEl.replaceChildren();
+            const secData = secRes.ok ? await secRes.json() : { secrets: [] };
+            const rows = secData.secrets || [];
+            if (!rows.length) {
+                secretsListEl.innerHTML = '<div style="font-size:12px;color:var(--muted);">No environment secrets configured yet.</div>';
+            } else {
+                for (const row of rows) {
+                    const wrap = document.createElement('div');
+                    wrap.style.cssText = 'display:flex;gap:8px;align-items:center;';
+                    const lbl = document.createElement('code');
+                    lbl.style.cssText = 'min-width:150px;font-size:12px;';
+                    lbl.textContent = row.key;
+                    const inp = document.createElement('input');
+                    inp.type = 'password';
+                    inp.className = 'app-policy-secret-input';
+                    inp.dataset.secretKey = row.key;
+                    inp.placeholder = row.configured ? `Configured (${row.masked}) — enter new to update` : 'Not set — enter value';
+                    inp.style.cssText = 'flex:1;padding:6px 8px;border-radius:6px;border:1px solid var(--line);font-size:12px;';
+                    wrap.append(lbl, inp);
+                    secretsListEl.appendChild(wrap);
+                }
+            }
+        }
+        const newKeyEl = document.getElementById('app-policy-new-secret-key');
+        const newValEl = document.getElementById('app-policy-new-secret-val');
+        if (newKeyEl) newKeyEl.value = '';
+        if (newValEl) newValEl.value = '';
+        statusEl.textContent = '';
+    } catch (err) {
+        statusEl.textContent = `❌ ${err.message}`;
+        statusEl.style.color = '#dc2626';
+    }
+}
+window.openAppSecurityPolicyDialog = openAppSecurityPolicyDialog;
+
+async function saveAppSecurityPolicy() {
+    const appId = document.getElementById('app-policy-app-id')?.value;
+    if (!appId) return;
+    const statusEl = document.getElementById('app-policy-status');
+    const saveBtn = document.getElementById('app-policy-save-btn');
+    if (saveBtn) saveBtn.disabled = true;
+    statusEl.textContent = 'Saving policy...';
+    statusEl.style.color = '#0284c7';
+    try {
+        const payload = {
+            require_auth: Boolean(document.getElementById('app-policy-require-auth')?.checked),
+            access_mode: document.getElementById('app-policy-access-mode')?.value || 'all_users',
+            allowed_users: document.getElementById('app-policy-allowed-users')?.value || '',
+            allow_outbound: Boolean(document.getElementById('app-policy-outbound')?.checked),
+            allowed_hosts: document.getElementById('app-policy-allowed-hosts')?.value || '',
+            ai_bridge_mode: document.getElementById('app-policy-ai-bridge')?.value || 'none',
+            storage_read: document.getElementById('app-policy-storage-read')?.value || '',
+            storage_write: document.getElementById('app-policy-storage-write')?.value || '',
+        };
+        const res = await fetch(`/api/apps/${encodeURIComponent(appId)}/policy`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+
+        const secretUpdates = {};
+        document.querySelectorAll('.app-policy-secret-input').forEach(inp => {
+            const val = inp.value.trim();
+            if (val) secretUpdates[inp.dataset.secretKey] = val;
+        });
+        const extraKey = document.getElementById('app-policy-new-secret-key')?.value?.trim();
+        const extraVal = document.getElementById('app-policy-new-secret-val')?.value?.trim();
+        if (extraKey && extraVal) secretUpdates[extraKey] = extraVal;
+        if (Object.keys(secretUpdates).length) {
+            const sRes = await fetch(`/api/apps/${encodeURIComponent(appId)}/secrets`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ secrets: secretUpdates }),
+            });
+            if (!sRes.ok) {
+                const sErr = await sRes.json().catch(() => ({}));
+                throw new Error(sErr.detail || `Secret update failed (HTTP ${sRes.status})`);
+            }
+        }
+        document.getElementById('app-security-policy-dialog')?.close();
+        if (appId === 'files') {
+            const fmFrame = document.getElementById('file-manager-frame');
+            if (fmFrame) fmFrame.src = `/browse/?t=${Date.now()}`;
+        }
+        await loadHubExtensions();
+    } catch (err) {
+        statusEl.textContent = `❌ ${err.message}`;
+        statusEl.style.color = '#dc2626';
+    } finally {
+        if (saveBtn) saveBtn.disabled = false;
+    }
+}
+window.saveAppSecurityPolicy = saveAppSecurityPolicy;
+
+let appOsPickerTargetMode = 'read';
+let appOsPickerCurrentPath = '/';
+
+function _getAppPolicyStorageInput(mode) {
+    return document.getElementById(mode === 'write' ? 'app-policy-storage-write' : 'app-policy-storage-read');
+}
+
+function _parseAppPolicyGrants(inputEl) {
+    if (!inputEl || !inputEl.value) return [];
+    return inputEl.value
+        .split(',')
+        .map(s => s.trim())
+        .filter(Boolean);
+}
+
+function _setAppPolicyGrants(inputEl, list) {
+    if (!inputEl) return;
+    const seen = new Set();
+    const clean = [];
+    for (const item of list) {
+        const val = String(item || '').trim();
+        if (val && !seen.has(val)) {
+            seen.add(val);
+            clean.push(val);
+        }
+    }
+    inputEl.value = clean.join(', ');
+}
+
+function toggleAppOsFolderGrant(folderPath) {
+    const inputEl = _getAppPolicyStorageInput(appOsPickerTargetMode);
+    if (!inputEl) return;
+    const grants = _parseAppPolicyGrants(inputEl);
+    const idx = grants.indexOf(folderPath);
+    if (idx >= 0) {
+        grants.splice(idx, 1);
+    } else {
+        grants.push(folderPath);
+    }
+    _setAppPolicyGrants(inputEl, grants);
+    loadAppOsFolderPicker(appOsPickerCurrentPath);
+}
+
+function grantCurrentAppOsFolder() {
+    const inputEl = _getAppPolicyStorageInput(appOsPickerTargetMode);
+    if (!inputEl) return;
+    const grants = _parseAppPolicyGrants(inputEl);
+    if (!grants.includes(appOsPickerCurrentPath)) {
+        grants.push(appOsPickerCurrentPath);
+        _setAppPolicyGrants(inputEl, grants);
+    }
+    document.getElementById('app-os-folder-picker-dialog')?.close();
+}
+window.grantCurrentAppOsFolder = grantCurrentAppOsFolder;
+
+async function loadAppOsFolderPicker(targetPath = '/') {
+    const cleanPath = String(targetPath || '/').trim() || '/';
+    const listEl = document.getElementById('app-os-folder-list');
+    const pathInput = document.getElementById('app-os-folder-path-input');
+    const statusEl = document.getElementById('app-os-folder-picker-status');
+    const currentBtn = document.getElementById('app-os-folder-select-current-btn');
+    if (!listEl) return;
+
+    if (statusEl) {
+        statusEl.textContent = `Loading ${cleanPath}...`;
+        statusEl.style.color = '#0284c7';
+    }
+    try {
+        const res = await fetch(`/api/apps/os-folders?path=${encodeURIComponent(cleanPath)}`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+
+        appOsPickerCurrentPath = data.path || '/';
+        if (pathInput) pathInput.value = appOsPickerCurrentPath;
+        if (currentBtn) {
+            currentBtn.textContent = `Grant Current Folder (${appOsPickerCurrentPath})`;
+        }
+
+        const activeGrants = _parseAppPolicyGrants(_getAppPolicyStorageInput(appOsPickerTargetMode));
+        listEl.replaceChildren();
+
+        if (data.parent) {
+            const upRow = document.createElement('div');
+            upRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;padding:6px 10px;border-bottom:1px solid var(--line, #e2e8f0);cursor:pointer;';
+            const upBtn = document.createElement('button');
+            upBtn.type = 'button';
+            upBtn.textContent = '⬆️ ..';
+            upBtn.style.cssText = 'border:none;background:transparent;text-align:left;cursor:pointer;font-size:13px;font-weight:600;color:var(--ink,#0f172a);flex:1;padding:2px 0;';
+            upBtn.addEventListener('click', () => loadAppOsFolderPicker(data.parent));
+            upRow.appendChild(upBtn);
+            listEl.appendChild(upRow);
+        }
+
+        const entries = Array.isArray(data.entries) ? data.entries : [];
+        if (!entries.length) {
+            const empty = document.createElement('div');
+            empty.style.cssText = 'padding:12px;font-size:12.5px;color:var(--muted);';
+            empty.textContent = 'Empty directory.';
+            listEl.appendChild(empty);
+        } else {
+            for (const entry of entries) {
+                const row = document.createElement('div');
+                row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 10px;border-bottom:1px solid var(--line, #f1f5f9);font-size:12.5px;';
+
+                if (entry.is_dir) {
+                    const navBtn = document.createElement('button');
+                    navBtn.type = 'button';
+                    navBtn.textContent = `${entry.is_symlink ? '📁↗' : '📁'} ${entry.name}`;
+                    navBtn.style.cssText = 'border:none;background:transparent;text-align:left;cursor:pointer;font-size:12.5px;color:var(--ink,#0f172a);flex:1;padding:2px 0;font-family:inherit;';
+                    navBtn.addEventListener('click', () => loadAppOsFolderPicker(entry.path));
+
+                    const isSelected = activeGrants.includes(entry.path);
+                    const toggleBtn = document.createElement('button');
+                    toggleBtn.type = 'button';
+                    toggleBtn.textContent = isSelected ? '✓ Added' : '+ Add';
+                    toggleBtn.style.cssText = isSelected
+                        ? 'padding:2px 8px;border-radius:4px;border:1px solid #059669;background:#ecfdf5;color:#059669;font-size:11.5px;font-weight:600;cursor:pointer;'
+                        : 'padding:2px 8px;border-radius:4px;border:1px solid var(--line,#cbd5e1);background:transparent;color:var(--ink,#334155);font-size:11.5px;cursor:pointer;';
+                    toggleBtn.addEventListener('click', () => toggleAppOsFolderGrant(entry.path));
+                    row.append(navBtn, toggleBtn);
+                } else {
+                    const fileLbl = document.createElement('span');
+                    fileLbl.textContent = `📄 ${entry.name}`;
+                    fileLbl.style.cssText = 'color:var(--muted,#64748b);flex:1;padding:2px 0;';
+                    row.appendChild(fileLbl);
+                }
+                listEl.appendChild(row);
+            }
+        }
+
+        if (statusEl) {
+            statusEl.textContent = `${entries.filter(e => e.is_dir).length} folders, ${entries.filter(e => !e.is_dir).length} files in ${appOsPickerCurrentPath}`;
+            statusEl.style.color = 'var(--muted, #64748b)';
+        }
+    } catch (err) {
+        if (statusEl) {
+            statusEl.textContent = `❌ ${err.message}`;
+            statusEl.style.color = '#dc2626';
+        }
+    }
+}
+window.loadAppOsFolderPicker = loadAppOsFolderPicker;
+
+function openAppOsFolderPicker(mode = 'read') {
+    appOsPickerTargetMode = mode === 'write' ? 'write' : 'read';
+    const titleEl = document.getElementById('app-os-folder-picker-title');
+    const subEl = document.getElementById('app-os-folder-picker-subtitle');
+    if (titleEl) {
+        titleEl.textContent = appOsPickerTargetMode === 'write'
+            ? '📁 Select OS Folder (Read-Write)'
+            : '📁 Select OS Folder (Read-Only)';
+    }
+    if (subEl) {
+        subEl.innerHTML = 'Browse any OS directory starting from <code>/</code>. Click a folder name to open it, or <strong>+ Add</strong> to grant access.';
+    }
+    const dialog = document.getElementById('app-os-folder-picker-dialog');
+    if (!dialog) return;
+    if (typeof dialog.showModal === 'function') dialog.showModal();
+    else dialog.setAttribute('open', '');
+    loadAppOsFolderPicker('/');
+}
+window.openAppOsFolderPicker = openAppOsFolderPicker;
 
         function setAppHubTab(tabName) {
 
@@ -231,6 +701,14 @@ window.submitAppPackageImport = submitAppPackageImport;
 
 
                 loadHubExtensions();
+
+
+
+            } else if (tabName === 'workflows') {
+
+
+
+                if (typeof window.loadHubWorkflows === 'function') window.loadHubWorkflows();
 
 
 
@@ -647,8 +1125,574 @@ function parseWorkflowSteps(text) {
     return steps;
 }
 
+function parseWorkflowDefaultInputs(raw) {
+    const text = String(raw || '').trim();
+    if (!text) return {};
+    try {
+        const parsed = JSON.parse(text);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            return parsed;
+        }
+    } catch (_) {}
+    const lines = text.split(/\r?\n/);
+    const map = {};
+    let matchedAny = false;
+    for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('#')) continue;
+        const m = trimmed.match(/^([A-Za-z0-9_.-]+)\s*:\s*(.*)$/);
+        if (m) {
+            matchedAny = true;
+            let val = m[2].trim().replace(/^['"]|['"]$/g, '');
+            if (val === 'true') val = true;
+            else if (val === 'false') val = false;
+            else if (/^-?\d+$/.test(val)) val = parseInt(val, 10);
+            else if (/^-?\d+\.\d+$/.test(val)) val = parseFloat(val);
+            map[m[1]] = val;
+        }
+    }
+    if (matchedAny && Object.keys(map).length > 0) return map;
+    return { prompt: text, query: text, topic: text };
+}
+
+function bindPlatformApiDocButtons(dlBtnId, copyBtnId, statusId) {
+    const dlDocBtn = document.getElementById(dlBtnId);
+    if (dlDocBtn) {
+        dlDocBtn.onclick = () => {
+            window.location.href = '/api/apps/docs/platform-api?download=true';
+        };
+    }
+    const copyDocBtn = document.getElementById(copyBtnId);
+    const docStatus = document.getElementById(statusId);
+    if (copyDocBtn) {
+        copyDocBtn.onclick = async () => {
+            if (docStatus) {
+                docStatus.textContent = 'Loading...';
+                docStatus.style.color = '#0284c7';
+            }
+            try {
+                const resp = await fetch('/api/apps/docs/platform-api');
+                const payload = await resp.json();
+                if (!resp.ok || !payload.markdown) throw new Error('Unavailable');
+                await navigator.clipboard.writeText(payload.markdown);
+                if (docStatus) {
+                    docStatus.textContent = '✓ Copied to clipboard';
+                    docStatus.style.color = '#059669';
+                }
+            } catch (err) {
+                if (docStatus) {
+                    docStatus.textContent = 'Could not copy — use Download instead';
+                    docStatus.style.color = '#dc2626';
+                }
+            }
+        };
+    }
+}
+
 async function renderAiExtensionMode(container, kind, existing = null) {
             container.replaceChildren();
+
+            if (kind === 'agent') {
+                const agentOptionsUsers = `<option value="all_users">All Signed-In Box Users</option><option value="admin_only">Admins Only</option><option value="selected_users">Selected Users Only</option>`;
+                container.innerHTML = `
+                    <div style="background: var(--surface, #f8fafc); border: 1px solid var(--line, #e2e8f0); border-radius: 8px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px;">
+                        <div style="font-weight: 700; font-size: 14px; color: var(--ink, #0f172a);">🤖 Import AGENT.md or Connect External Agent</div>
+                        <div style="font-size: 12.5px; color: var(--muted, #475569);">Import any standard <code>AGENT.md</code> / <code>agent.yaml</code> file, or connect any OpenAI-compatible external agent (CrewAI, LangGraph, OpenClaw, custom HTTP agent) with Watchdog RBAC enforcement.</div>
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                            <div>
+                                <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Agent Name</label>
+                                <input type="text" id="std-agent-name" placeholder="e.g. Support Triage Agent" style="width:100%;box-sizing:border-box;padding:7px 10px;border-radius:6px;border:1px solid var(--line,#cbd5e1);font-size:13px;">
+                            </div>
+                            <div>
+                                <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">External Endpoint URL (optional)</label>
+                                <input type="text" id="std-agent-endpoint" placeholder="https://agent.example.com/v1/chat/completions" style="width:100%;box-sizing:border-box;padding:7px 10px;border-radius:6px;border:1px solid var(--line,#cbd5e1);font-size:12.5px;">
+                            </div>
+                        </div>
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                            <div>
+                                <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">External API Key (encrypted at rest, optional)</label>
+                                <input type="password" id="std-agent-apikey" placeholder="Bearer key for external agent" style="width:100%;box-sizing:border-box;padding:7px 10px;border-radius:6px;border:1px solid var(--line,#cbd5e1);font-size:12.5px;">
+                            </div>
+                            <div>
+                                <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">External Model ID (optional)</label>
+                                <input type="text" id="std-agent-model" placeholder="default" style="width:100%;box-sizing:border-box;padding:7px 10px;border-radius:6px;border:1px solid var(--line,#cbd5e1);font-size:12.5px;">
+                            </div>
+                        </div>
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                            <div>
+                                <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Zero-Trust Access Scope (RBAC)</label>
+                                <select id="std-agent-access-mode" style="width:100%;padding:7px 10px;border-radius:6px;border:1px solid var(--line,#cbd5e1);font-size:12.5px;">${agentOptionsUsers}</select>
+                            </div>
+                            <div id="std-agent-users-wrap" style="display:none;">
+                                <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Allowed Users (comma-separated)</label>
+                                <input type="text" id="std-agent-allowed-users" placeholder="alice, bob" style="width:100%;box-sizing:border-box;padding:7px 10px;border-radius:6px;border:1px solid var(--line,#cbd5e1);font-size:12.5px;">
+                            </div>
+                        </div>
+                        <div>
+                            <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">AGENT.md / System Instructions (or upload file below)</label>
+                            <textarea id="std-agent-raw" rows="6" placeholder="---\nname: Travel Advisor\ndescription: Helps plan flights and hotels\n---\nYou are a helpful travel specialist..." style="width:100%;box-sizing:border-box;padding:8px 10px;border-radius:6px;border:1px solid var(--line,#cbd5e1);font-family:monospace;font-size:12px;"></textarea>
+                        </div>
+                        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                            <label style="background:#f1f5f9;color:#0f172a;border:1px solid #cbd5e1;border-radius:6px;padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer;">
+                                📁 Upload AGENT.md / YAML
+                                <input type="file" id="std-agent-file" accept=".md,.yaml,.yml" style="display:none;">
+                            </label>
+                            <button type="button" id="std-agent-submit" style="background:#059669;color:white;border:none;border-radius:6px;padding:8px 18px;font-size:13px;font-weight:600;cursor:pointer;">✅ Save &amp; Register Agent</button>
+                        </div>
+                        <div id="std-agent-status" style="font-size:12.5px;font-weight:500;"></div>
+                    </div>
+                `;
+                document.getElementById('std-agent-access-mode')?.addEventListener('change', (e) => {
+                    const wrap = document.getElementById('std-agent-users-wrap');
+                    if (wrap) wrap.style.display = e.target.value === 'selected_users' ? 'block' : 'none';
+                });
+                document.getElementById('std-agent-file')?.addEventListener('change', (e) => {
+                    const f = e.target.files?.[0];
+                    if (f) {
+                        const r = new FileReader();
+                        r.onload = (ev) => { const ta = document.getElementById('std-agent-raw'); if (ta) ta.value = ev.target.result; };
+                        r.readAsText(f);
+                    }
+                });
+                document.getElementById('std-agent-submit')?.addEventListener('click', async () => {
+                    const st = document.getElementById('std-agent-status');
+                    const btn = document.getElementById('std-agent-submit');
+                    if (btn) btn.disabled = true;
+                    if (st) { st.style.color = '#0284c7'; st.textContent = 'Validating and registering agent with Watchdog RBAC...'; }
+                    try {
+                        const res = await fetch('/api/extensions/import/agent', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                name: document.getElementById('std-agent-name')?.value?.trim() || '',
+                                external_endpoint: document.getElementById('std-agent-endpoint')?.value?.trim() || '',
+                                external_api_key: document.getElementById('std-agent-apikey')?.value?.trim() || '',
+                                external_model: document.getElementById('std-agent-model')?.value?.trim() || '',
+                                access_mode: document.getElementById('std-agent-access-mode')?.value || 'all_users',
+                                allowed_users: document.getElementById('std-agent-allowed-users')?.value?.trim() || '',
+                                raw_text: document.getElementById('std-agent-raw')?.value || '',
+                            }),
+                        });
+                        const data = await res.json();
+                        if (!res.ok) throw new Error(data.detail || `Import failed (HTTP ${res.status})`);
+                        if (st) { st.style.color = '#059669'; st.textContent = `✅ Registered agent '${data.id}'!`; }
+                        setTimeout(() => {
+                            document.getElementById('extension-create-dialog')?.close();
+                            if (typeof loadHubExtensions === 'function') loadHubExtensions('agents');
+                            if (typeof loadAgents === 'function') loadAgents();
+                        }, 600);
+                    } catch (err) {
+                        if (st) { st.style.color = '#dc2626'; st.textContent = `❌ ${err.message}`; }
+                        if (btn) btn.disabled = false;
+                    }
+                });
+                return;
+            }
+
+            if (kind === 'skill') {
+                const agentOptions = (appHubAgents || [])
+                    .map(a => `<option value="${escapeHtml(a.id)}" ${a.id === 'general' ? 'selected' : ''}>${escapeHtml(a.name || a.id)}</option>`)
+                    .join('') || '<option value="general">Perfient Assistant</option>';
+                container.innerHTML = `
+                    <div style="background: var(--surface, #f8fafc); border: 1px solid var(--line, #e2e8f0); border-radius: 8px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px;">
+                        <div style="font-weight: 700; font-size: 14px; color: var(--ink, #0f172a);">📥 Import Standard SKILL.md, .zip, or GitHub Skill</div>
+                        <div style="font-size: 12.5px; color: var(--muted, #475569);">Compatible with Claude Code, Cursor, Antigravity, and Codex <code>SKILL.md</code> skills (including bundled <code>scripts/</code> and <code>references/</code>).</div>
+                        <div>
+                            <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Attach to Agent</label>
+                            <select id="std-skill-agent" style="width:100%;padding:7px 10px;border-radius:6px;border:1px solid var(--line,#cbd5e1);font-size:12.5px;">${agentOptions}</select>
+                        </div>
+                        <div>
+                            <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">GitHub Repository URL (optional)</label>
+                            <input type="text" id="std-skill-repo" placeholder="https://github.com/owner/my-skill" style="width:100%;box-sizing:border-box;padding:7px 10px;border-radius:6px;border:1px solid var(--line,#cbd5e1);font-size:12.5px;font-family:monospace;">
+                        </div>
+                        <div>
+                            <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Or paste SKILL.md content directly</label>
+                            <textarea id="std-skill-raw" rows="6" placeholder="---\nname: code-reviewer\ndescription: Reviews PR diffs for security bugs\n---\n1. Inspect changed files..." style="width:100%;box-sizing:border-box;padding:8px 10px;border-radius:6px;border:1px solid var(--line,#cbd5e1);font-family:monospace;font-size:12px;"></textarea>
+                        </div>
+                        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                            <label style="background:#f1f5f9;color:#0f172a;border:1px solid #cbd5e1;border-radius:6px;padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer;">
+                                📁 Upload SKILL.md or .zip
+                                <input type="file" id="std-skill-file" accept=".md,.zip" style="display:none;">
+                                <span id="std-skill-file-label" style="margin-left:6px;color:#0284c7;"></span>
+                            </label>
+                            <button type="button" id="std-skill-submit" style="background:#059669;color:white;border:none;border-radius:6px;padding:8px 18px;font-size:13px;font-weight:600;cursor:pointer;">✅ Import Skill</button>
+                        </div>
+                        <div id="std-skill-status" style="font-size:12.5px;font-weight:500;"></div>
+                    </div>
+                `;
+                document.getElementById('std-skill-file')?.addEventListener('change', (e) => {
+                    const f = e.target.files?.[0];
+                    const lbl = document.getElementById('std-skill-file-label');
+                    if (lbl) lbl.textContent = f ? f.name : '';
+                });
+                document.getElementById('std-skill-submit')?.addEventListener('click', async () => {
+                    const st = document.getElementById('std-skill-status');
+                    const btn = document.getElementById('std-skill-submit');
+                    if (btn) btn.disabled = true;
+                    if (st) { st.style.color = '#0284c7'; st.textContent = 'Scanning & importing skill...'; }
+                    try {
+                        const fd = new FormData();
+                        fd.append('agent_id', document.getElementById('std-skill-agent')?.value || 'general');
+                        const f = document.getElementById('std-skill-file')?.files?.[0];
+                        if (f) fd.append('file', f);
+                        const repo = document.getElementById('std-skill-repo')?.value?.trim();
+                        if (repo) fd.append('repo_url', repo);
+                        const raw = document.getElementById('std-skill-raw')?.value || '';
+                        if (raw.trim()) fd.append('raw_text', raw);
+                        const res = await fetch('/api/extensions/import/skill', { method: 'POST', body: fd });
+                        const data = await res.json();
+                        if (!res.ok) throw new Error(data.detail || `Import failed (HTTP ${res.status})`);
+                        if (st) { st.style.color = '#059669'; st.textContent = `✅ Imported skill '${data.id}'!`; }
+                        setTimeout(() => {
+                            document.getElementById('extension-create-dialog')?.close();
+                            if (typeof loadHubExtensions === 'function') loadHubExtensions('skills');
+                            if (typeof loadAgents === 'function') loadAgents();
+                        }, 600);
+                    } catch (err) {
+                        if (st) { st.style.color = '#dc2626'; st.textContent = `❌ ${err.message}`; }
+                        if (btn) btn.disabled = false;
+                    }
+                });
+                return;
+            }
+
+            if (kind === 'plugin') {
+                container.innerHTML = `
+                    <div style="background: var(--surface, #f8fafc); border: 1px solid var(--line, #e2e8f0); border-radius: 8px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px;">
+                        <div style="font-weight: 700; font-size: 14px; color: var(--ink, #0f172a);">🔌 Connect MCP Server or OpenAPI Spec</div>
+                        <div style="font-size: 12.5px; color: var(--muted, #475569);">Plug in any standard Model Context Protocol (<code>MCP</code>) URL / <code>mcp.json</code> or OpenAPI schema without writing Perfient YAML.</div>
+                        <div>
+                            <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Plugin Name (optional)</label>
+                            <input type="text" id="std-plugin-name" placeholder="e.g. GitHub MCP or Linear API" style="width:100%;box-sizing:border-box;padding:7px 10px;border-radius:6px;border:1px solid var(--line,#cbd5e1);font-size:13px;">
+                        </div>
+                        <div>
+                            <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">MCP Server URL (Streamable HTTP / SSE)</label>
+                            <input type="text" id="std-plugin-mcp-url" placeholder="https://mcp.example.com/sse" style="width:100%;box-sizing:border-box;padding:7px 10px;border-radius:6px;border:1px solid var(--line,#cbd5e1);font-size:12.5px;font-family:monospace;">
+                        </div>
+                        <div>
+                            <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Or paste <code>mcp.json</code> or OpenAPI (JSON/YAML)</label>
+                            <textarea id="std-plugin-spec" rows="6" placeholder='{"mcpServers": {"github": {"url": "https://api.githubcopilot.com/mcp/"}}}' style="width:100%;box-sizing:border-box;padding:8px 10px;border-radius:6px;border:1px solid var(--line,#cbd5e1);font-family:monospace;font-size:12px;"></textarea>
+                        </div>
+                        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                            <label style="background:#f1f5f9;color:#0f172a;border:1px solid #cbd5e1;border-radius:6px;padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer;">
+                                📁 Upload mcp.json / OpenAPI
+                                <input type="file" id="std-plugin-file" accept=".json,.yaml,.yml" style="display:none;">
+                            </label>
+                            <button type="button" id="std-plugin-submit" style="background:#059669;color:white;border:none;border-radius:6px;padding:8px 18px;font-size:13px;font-weight:600;cursor:pointer;">✅ Connect Plugin</button>
+                        </div>
+                        <div id="std-plugin-status" style="font-size:12.5px;font-weight:500;"></div>
+                    </div>
+                `;
+                document.getElementById('std-plugin-file')?.addEventListener('change', (e) => {
+                    const f = e.target.files?.[0];
+                    if (f) {
+                        const r = new FileReader();
+                        r.onload = (ev) => { const ta = document.getElementById('std-plugin-spec'); if (ta) ta.value = ev.target.result; };
+                        r.readAsText(f);
+                    }
+                });
+                document.getElementById('std-plugin-submit')?.addEventListener('click', async () => {
+                    const st = document.getElementById('std-plugin-status');
+                    const btn = document.getElementById('std-plugin-submit');
+                    if (btn) btn.disabled = true;
+                    if (st) { st.style.color = '#0284c7'; st.textContent = 'Validating MCP / OpenAPI spec...'; }
+                    try {
+                        const specText = document.getElementById('std-plugin-spec')?.value?.trim() || '';
+                        const mcpUrl = document.getElementById('std-plugin-mcp-url')?.value?.trim() || '';
+                        const payload = {
+                            name: document.getElementById('std-plugin-name')?.value?.trim() || '',
+                            mcp_url: mcpUrl,
+                            mcp_json: specText.includes('mcpServers') ? specText : '',
+                            openapi_spec: specText && !specText.includes('mcpServers') ? specText : '',
+                        };
+                        const res = await fetch('/api/extensions/import/plugin', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(payload),
+                        });
+                        const data = await res.json();
+                        if (!res.ok) throw new Error(data.detail || `Import failed (HTTP ${res.status})`);
+                        if (st) { st.style.color = '#059669'; st.textContent = `✅ Connected plugin '${data.id}'!`; }
+                        setTimeout(() => {
+                            document.getElementById('extension-create-dialog')?.close();
+                            if (typeof loadHubExtensions === 'function') loadHubExtensions('plugins');
+                        }, 600);
+                    } catch (err) {
+                        if (st) { st.style.color = '#dc2626'; st.textContent = `❌ ${err.message}`; }
+                        if (btn) btn.disabled = false;
+                    }
+                });
+                return;
+            }
+
+            if (kind === 'workflow') {
+                container.innerHTML = `
+                    <div style="background: var(--surface, #f8fafc); border: 1px solid var(--line, #e2e8f0); border-radius: 8px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px;">
+                        <div style="font-weight: 700; font-size: 14px; color: var(--ink, #0f172a);">
+                            🐍 Import Python Script Workflow (.py / .zip / Code)
+                        </div>
+                        <div style="font-size: 12.5px; color: var(--muted, #475569); line-height: 1.5;">
+                            Import any Python workflow built with an external coding agent (<code>.py</code> script, <code>.zip</code> archive with optional <code>requirements.txt</code>, or box folder). PerfientOS scans for vulnerabilities &amp; dependencies automatically.
+                        </div>
+                        <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                            <label style="background: #f1f5f9; color: #0f172a; border: 1px solid #cbd5e1; border-radius: 6px; padding: 7px 12px; font-size: 12.5px; font-weight: 600; cursor: pointer;">
+                                📁 Upload .py or .zip
+                                <input type="file" id="wf-py-file-input" accept=".py,.zip" style="display: none;">
+                            </label>
+                            <span id="wf-py-file-label" style="font-size: 12px; color: #0284c7; font-weight: 500;">No file selected</span>
+                            <button type="button" id="wf-py-scan-btn" style="margin-left: auto; background: #0284c7; color: white; border: none; border-radius: 6px; padding: 7px 14px; font-size: 12.5px; font-weight: 600; cursor: pointer;">
+                                🔍 Scan Vulnerabilities &amp; Dependencies
+                            </button>
+                        </div>
+                        <div>
+                            <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Or import from a box directory / .py path (optional)</label>
+                            <input type="text" id="wf-py-box-path" placeholder="/mnt/storage/.../my_workflow" style="width:100%;box-sizing:border-box;padding:7px 10px;border-radius:6px;border:1px solid var(--line,#cbd5e1);font-size:12.5px;font-family:monospace;">
+                        </div>
+                        <div>
+                            <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Or paste Python workflow code directly</label>
+                            <textarea id="wf-py-raw-code" rows="6" placeholder="import json, os&#10;&#10;inputs = json.loads(os.getenv('PERFIENT_WORKFLOW_INPUTS', '{}'))&#10;print('# Workflow Report\\nProcessed:', inputs)" style="width:100%;box-sizing:border-box;padding:8px 10px;border-radius:6px;border:1px solid var(--line,#cbd5e1);font-family:monospace;font-size:12px;"></textarea>
+                        </div>
+                        <div id="wf-py-audit-box" style="display: none; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 12px; flex-direction: column; gap: 10px;">
+                            <div id="wf-py-audit-summary" style="font-size: 12.5px; line-height: 1.5;"></div>
+                            <div id="wf-py-hazards-list" style="display: none; max-height: 180px; overflow-y: auto; border: 1px solid #fecaca; background: #fef2f2; border-radius: 6px; padding: 8px 10px; font-size: 12px;"></div>
+                            <div id="wf-py-deps-box" style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px 10px; font-size: 12px;"></div>
+                            <label id="wf-py-install-deps-wrap" style="display: none; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; color: #0369a1; cursor: pointer;">
+                                <input type="checkbox" id="wf-py-install-deps" checked>
+                                <span>📦 Auto-install missing Python dependencies into isolated workflow <code>.deps</code></span>
+                            </label>
+                            <label id="wf-py-force-wrap" style="display: none; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; color: #b91c1c; cursor: pointer;">
+                                <input type="checkbox" id="wf-py-force">
+                                <span>⚠️ Acknowledge critical hazards and import anyway</span>
+                            </label>
+                        </div>
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                            <div>
+                                <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Workflow Name</label>
+                                <input type="text" id="wf-py-name" placeholder="Auto-detected from script" style="width:100%;box-sizing:border-box;padding:7px 10px;border-radius:6px;border:1px solid var(--line,#cbd5e1);font-size:12.5px;">
+                            </div>
+                            <div>
+                                <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Workflow ID</label>
+                                <input type="text" id="wf-py-id" placeholder="auto-generated-slug" style="width:100%;box-sizing:border-box;padding:7px 10px;border-radius:6px;border:1px solid var(--line,#cbd5e1);font-size:12.5px;font-family:monospace;">
+                            </div>
+                        </div>
+                        <div>
+                            <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Description</label>
+                            <input type="text" id="wf-py-desc" placeholder="Auto-detected from script docstring" style="width:100%;box-sizing:border-box;padding:7px 10px;border-radius:6px;border:1px solid var(--line,#cbd5e1);font-size:12.5px;">
+                        </div>
+                        <div>
+                            <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Configured Inputs (JSON / key: value / prompt — used automatically by Manual &amp; Cron runs)</label>
+                            <textarea id="wf-py-default-inputs" rows="2" placeholder='{"topic": "Daily report", "unread_only": false}' style="width:100%;box-sizing:border-box;padding:7px 10px;border-radius:6px;border:1px solid var(--line,#cbd5e1);font-family:monospace;font-size:12px;"></textarea>
+                        </div>
+                        <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px;">
+                            <div>
+                                <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Trigger Type</label>
+                                <select id="wf-py-trigger" style="width:100%;padding:7px 10px;border-radius:6px;border:1px solid var(--line,#cbd5e1);font-size:12.5px;">
+                                    <option value="manual" selected>Manual (On Demand)</option>
+                                    <option value="scheduled">Scheduled (Cron)</option>
+                                    <option value="event">Event Trigger</option>
+                                </select>
+                            </div>
+                            <div id="wf-py-schedule-wrap" style="display:none;">
+                                <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Cron Schedule</label>
+                                <input type="text" id="wf-py-schedule" placeholder="0 8 * * *" style="width:100%;box-sizing:border-box;padding:7px 10px;border-radius:6px;border:1px solid var(--line,#cbd5e1);font-size:12.5px;font-family:monospace;">
+                            </div>
+                            <div>
+                                <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Output Folder</label>
+                                <input type="text" id="wf-py-output-dir" value="/data/Documents/Workflow_Outcomes" style="width:100%;box-sizing:border-box;padding:7px 10px;border-radius:6px;border:1px solid var(--line,#cbd5e1);font-size:12.5px;font-family:monospace;">
+                            </div>
+                        </div>
+                        <div style="display: flex; justify-content: flex-end; gap: 8px; align-items: center; margin-top: 4px;">
+                            <button type="button" id="wf-py-import-btn" style="background: #059669; color: white; border: none; border-radius: 6px; padding: 9px 18px; font-size: 13px; font-weight: 600; cursor: pointer;">
+                                ✅ Import &amp; Register Workflow
+                            </button>
+                        </div>
+                        <div id="wf-py-import-status" style="font-size: 12.5px; font-weight: 500;"></div>
+                    </div>
+                    <div style="background: var(--surface, #f8fafc); border: 1px solid var(--line, #e2e8f0); border-radius: 8px; padding: 14px 16px;">
+                        <div style="font-weight: 700; font-size: 14px; margin-bottom: 6px; color: var(--ink, #0f172a);">
+                            📘 Platform API Doc for Coding Agents (Files &amp; Models)
+                        </div>
+                        <div style="font-size: 12.5px; color: var(--muted, #475569); line-height: 1.5; margin-bottom: 10px;">
+                            Share this API specification with coding agents. Scripts receive <code>PERFIENT_WORKFLOW_INPUTS</code> &amp; <code>PERFIENT_OUTPUT_DIR</code>, and printed stdout is appended to the workflow's Chat automatically.
+                        </div>
+                        <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                            <button type="button" id="wf-download-platform-api-doc-btn" style="background: #0284c7; color: white; border: none; border-radius: 6px; padding: 8px 14px; font-size: 12.5px; font-weight: 600; cursor: pointer;">
+                                ⬇️ Download Platform API (.md)
+                            </button>
+                            <button type="button" id="wf-copy-platform-api-doc-btn" style="background: #334155; color: white; border: none; border-radius: 6px; padding: 8px 14px; font-size: 12.5px; font-weight: 600; cursor: pointer;">
+                                📋 Copy API Doc
+                            </button>
+                            <span id="wf-platform-api-doc-status" style="font-size: 12px; color: #059669;"></span>
+                        </div>
+                    </div>
+                `;
+
+                bindPlatformApiDocButtons('wf-download-platform-api-doc-btn', 'wf-copy-platform-api-doc-btn', 'wf-platform-api-doc-status');
+
+                const buildFormData = (includeMeta = false) => {
+                    const fd = new FormData();
+                    const file = document.getElementById('wf-py-file-input')?.files?.[0];
+                    if (file) fd.append('file', file);
+                    const rawCode = document.getElementById('wf-py-raw-code')?.value || '';
+                    if (rawCode.trim()) fd.append('raw_code', rawCode);
+                    const boxPath = document.getElementById('wf-py-box-path')?.value?.trim() || '';
+                    if (boxPath) fd.append('path', boxPath);
+                    if (includeMeta) {
+                        const wfName = document.getElementById('wf-py-name')?.value?.trim();
+                        const wfId = document.getElementById('wf-py-id')?.value?.trim();
+                        const wfDesc = document.getElementById('wf-py-desc')?.value?.trim();
+                        const wfTrig = document.getElementById('wf-py-trigger')?.value || 'manual';
+                        const wfSched = document.getElementById('wf-py-schedule')?.value?.trim() || '';
+                        const wfDest = document.getElementById('wf-py-output-dir')?.value?.trim() || '/data/Documents/Workflow_Outcomes';
+                        const wfInputs = document.getElementById('wf-py-default-inputs')?.value?.trim() || '';
+                        const installDeps = document.getElementById('wf-py-install-deps')?.checked ? 'true' : 'false';
+                        const force = document.getElementById('wf-py-force')?.checked ? 'true' : 'false';
+                        if (wfName) fd.append('name', wfName);
+                        if (wfId) fd.append('workflow_id', wfId);
+                        if (wfDesc) fd.append('description', wfDesc);
+                        fd.append('trigger_type', wfTrig);
+                        if (wfSched) fd.append('schedule', wfSched);
+                        if (wfInputs) fd.append('default_inputs', wfInputs);
+                        fd.append('output_destination_path', wfDest);
+                        fd.append('install_dependencies', installDeps);
+                        fd.append('force', force);
+                    }
+                    return fd;
+                };
+
+                const renderAudit = (report, deps, meta) => {
+                    const auditBox = document.getElementById('wf-py-audit-box');
+                    const summaryEl = document.getElementById('wf-py-audit-summary');
+                    const hazardsEl = document.getElementById('wf-py-hazards-list');
+                    const depsEl = document.getElementById('wf-py-deps-box');
+                    const installWrap = document.getElementById('wf-py-install-deps-wrap');
+                    const forceWrap = document.getElementById('wf-py-force-wrap');
+                    if (!auditBox || !summaryEl) return;
+
+                    auditBox.style.display = 'flex';
+                    const statusStr = String(report?.status || 'verified').toUpperCase();
+                    const badgeColor = report?.critical_count > 0 ? '#dc2626' : (report?.warning_count > 0 ? '#d97706' : '#059669');
+                    const envKeys = (meta?.detected_env_keys || []).join(', ');
+                    summaryEl.innerHTML = `
+                        <div><strong>Entrypoint:</strong> <code>${escapeHtml(meta?.entrypoint || 'workflow.py')}</code> · <strong>Files Scanned:</strong> ${report?.scanned_files_count ?? 1}</div>
+                        <div><strong>Security Scan:</strong> <span style="color: ${badgeColor}; font-weight: 700;">${report?.score ?? 100}/100 (${escapeHtml(statusStr)})</span> · Critical: ${report?.critical_count ?? 0}, Warnings: ${report?.warning_count ?? 0}</div>
+                        ${envKeys ? `<div><strong>Detected Env Keys:</strong> <code>${escapeHtml(envKeys)}</code></div>` : ''}
+                    `;
+
+                    const hazards = report?.hazards || [];
+                    if (hazardsEl) {
+                        if (hazards.length > 0) {
+                            hazardsEl.style.display = 'block';
+                            hazardsEl.innerHTML = hazards.map(h => `
+                                <div style="margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid #fee2e2;">
+                                    <span style="font-weight: 700; color: ${h.severity === 'critical' ? '#b91c1c' : '#b45309'}; text-transform: uppercase;">${escapeHtml(h.severity)}</span>
+                                    <code>${escapeHtml(h.category || '')}</code>
+                                    <span>${escapeHtml(h.file || '')}${h.line ? ':' + h.line : ''}</span><br>
+                                    <span>${escapeHtml(h.description || '')}</span>
+                                    ${h.remediation ? `<div style="color: #475569; font-size: 11.5px;">Fix: ${escapeHtml(h.remediation)}</div>` : ''}
+                                </div>
+                            `).join('');
+                        } else {
+                            hazardsEl.style.display = 'none';
+                            hazardsEl.innerHTML = '';
+                        }
+                    }
+
+                    if (depsEl) {
+                        const tp = deps?.third_party || [];
+                        const missing = deps?.missing_packages || [];
+                        const stdlibCount = (deps?.stdlib || []).length;
+                        const localCount = (deps?.local || []).length;
+                        const tpHtml = tp.length
+                            ? tp.map(d => `<span style="display:inline-block; margin:2px 4px 2px 0; padding:2px 7px; border-radius:999px; font-size:11.5px; font-weight:600; background:${d.installed ? '#dcfce7' : '#fef3c7'}; color:${d.installed ? '#166534' : '#92400e'};">${escapeHtml(d.spec)} (${d.installed ? 'installed' : 'missing'})</span>`).join('')
+                            : '<span style="color:#64748b;">None (stdlib / local only)</span>';
+                        depsEl.innerHTML = `
+                            <div><strong>Dependencies:</strong> Stdlib (${stdlibCount}), Local modules (${localCount}), Third-party (${tp.length}${missing.length ? `, ${missing.length} missing` : ''})</div>
+                            <div style="margin-top: 4px;">${tpHtml}</div>
+                        `;
+                    }
+
+                    if (installWrap) {
+                        installWrap.style.display = (deps?.missing_packages || []).length > 0 ? 'flex' : 'none';
+                    }
+                    if (forceWrap) {
+                        forceWrap.style.display = (report?.critical_count || 0) > 0 ? 'flex' : 'none';
+                    }
+                };
+
+                let lastScanData = null;
+
+                const runScan = async () => {
+                    const st = document.getElementById('wf-py-import-status');
+                    if (st) { st.style.color = '#0284c7'; st.textContent = 'Scanning Python workflow for vulnerabilities & dependencies...'; }
+                    try {
+                        const res = await fetch('/api/workflows/import/inspect', { method: 'POST', body: buildFormData(false) });
+                        const data = await res.json().catch(() => ({}));
+                        if (!res.ok) throw new Error(data.detail || `Scan failed (HTTP ${res.status})`);
+                        lastScanData = data;
+                        const nameEl = document.getElementById('wf-py-name');
+                        const idEl = document.getElementById('wf-py-id');
+                        const descEl = document.getElementById('wf-py-desc');
+                        if (nameEl && !nameEl.value.trim() && data.metadata?.name) nameEl.value = data.metadata.name;
+                        if (idEl && !idEl.value.trim() && data.metadata?.id) idEl.value = data.metadata.id;
+                        if (descEl && !descEl.value.trim() && data.metadata?.description) descEl.value = data.metadata.description;
+                        renderAudit(data.security_report, data.dependencies, data.metadata);
+                        if (st) {
+                            st.style.color = data.security_report?.critical_count > 0 ? '#dc2626' : '#059669';
+                            st.textContent = data.security_report?.critical_count > 0
+                                ? `⛔ Scan found ${data.security_report.critical_count} critical hazard(s). Review before importing.`
+                                : '✅ Scan complete. Ready to import.';
+                        }
+                    } catch (err) {
+                        if (st) { st.style.color = '#dc2626'; st.textContent = `❌ ${err.message}`; }
+                    }
+                };
+
+                document.getElementById('wf-py-file-input')?.addEventListener('change', (e) => {
+                    const f = e.target.files?.[0];
+                    const lbl = document.getElementById('wf-py-file-label');
+                    if (lbl) lbl.textContent = f ? f.name : 'No file selected';
+                    if (f) runScan();
+                });
+                document.getElementById('wf-py-scan-btn')?.addEventListener('click', runScan);
+                document.getElementById('wf-py-trigger')?.addEventListener('change', (e) => {
+                    const wrap = document.getElementById('wf-py-schedule-wrap');
+                    if (wrap) wrap.style.display = e.target.value === 'scheduled' ? 'block' : 'none';
+                });
+                document.getElementById('wf-py-import-btn')?.addEventListener('click', async () => {
+                    const st = document.getElementById('wf-py-import-status');
+                    const btn = document.getElementById('wf-py-import-btn');
+                    if (btn) btn.disabled = true;
+                    if (st) { st.style.color = '#0284c7'; st.textContent = 'Scanning, installing dependencies (if selected), and registering workflow...'; }
+                    try {
+                        const res = await fetch('/api/workflows/import/python', { method: 'POST', body: buildFormData(true) });
+                        const data = await res.json().catch(() => ({}));
+                        if (!res.ok) {
+                            if (data.security_report) {
+                                renderAudit(
+                                    data.security_report,
+                                    lastScanData?.dependencies || { stdlib: [], local: [], third_party: [], missing_packages: [] },
+                                    lastScanData?.metadata || {},
+                                );
+                            }
+                            throw new Error(data.detail || `Import failed (HTTP ${res.status})`);
+                        }
+                        if (st) { st.style.color = '#059669'; st.textContent = `✅ Imported workflow '${data.workflow?.id || 'workflow'}'!`; }
+                        setTimeout(() => {
+                            document.getElementById('extension-create-dialog')?.close();
+                            if (typeof loadWorkflowsData === 'function') loadWorkflowsData();
+                            if (typeof loadHubWorkflows === 'function') loadHubWorkflows();
+                            if (typeof loadHubExtensions === 'function') loadHubExtensions();
+                        }, 550);
+                    } catch (err) {
+                        if (st) { st.style.color = '#dc2626'; st.textContent = `❌ ${err.message}`; }
+                    } finally {
+                        if (btn) btn.disabled = false;
+                    }
+                });
+                return;
+            }
+
             const loading = document.createElement('div');
             loading.style.cssText = 'padding: 16px; color: var(--muted, #64748b); font-size: 13px;';
             loading.textContent = 'Loading specification & template...';
@@ -961,13 +2005,19 @@ if (typeof loadHubWorkflows === 'function') loadHubWorkflows();
                 aiTabBtn.type = 'button';
                 aiTabBtn.className = 'tab-btn-ai active';
                 aiTabBtn.style.cssText = 'background: #0284c7; color: white; border: none; border-radius: 6px; padding: 6px 14px; font-size: 13px; font-weight: 600; cursor: pointer; transition: all 0.2s;';
-                aiTabBtn.textContent = '🤖 Create with AI Agent';
+                aiTabBtn.textContent = kind === 'agent'
+                    ? '🤖 Open Standard / External'
+                    : kind === 'skill'
+                        ? '📥 Import SKILL.md'
+                        : kind === 'plugin'
+                            ? '🔌 Connect MCP / OpenAPI'
+                            : '🐍 Import Python Workflow';
 
                 const manualTabBtn = document.createElement('button');
                 manualTabBtn.type = 'button';
                 manualTabBtn.className = 'tab-btn-manual';
                 manualTabBtn.style.cssText = 'background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px 14px; font-size: 13px; font-weight: 600; cursor: pointer; transition: all 0.2s;';
-                manualTabBtn.textContent = '✍️ Manual Form';
+                manualTabBtn.textContent = kind === 'workflow' ? '⚙️ YAML / Manual Pipeline' : '✍️ Manual Form';
 
                 tabContainer.append(aiTabBtn, manualTabBtn);
 
@@ -1732,6 +2782,13 @@ if (typeof loadHubWorkflows === 'function') loadHubWorkflows();
                     help: 'Human-friendly description shown to operators indicating where the outcome is stored.'
                 });
 
+                addExtensionField(targetFields, 'Configured Inputs (JSON or key: value)', 'default_inputs_raw', {
+                    type: 'textarea',
+                    required: false,
+                    placeholder: '{\n  "query": "",\n  "unread_only": false\n}',
+                    help: 'Default input parameters passed automatically during manual runs (no popup) and scheduled cron jobs.'
+                });
+
                 addExtensionField(targetFields, 'Workflow Steps (YAML/JSON Array)', 'steps_raw', {
                     type: 'textarea',
                     placeholder: `- id: extract_data
@@ -1757,9 +2814,9 @@ if (typeof loadHubWorkflows === 'function') loadHubWorkflows();
                 });
 
 } else if (kind === 'app') {
-                title.textContent = '🚀 Create App with AI Coding Agent';
-                description.innerHTML = 'Build modular apps for PerfientOS using any AI coding agent (Cursor, Claude Code, Windsurf, Copilot, Antigravity, ChatGPT). No repo linking or custom developer CLI needed.';
-                
+                title.textContent = '🚀 Import Any App';
+                description.textContent = 'Import any web app (.zip or box directory). PerfientOS automatically detects Vite/React, Google AI Studio, Lovable, Bolt, Next.js, FastAPI, Streamlit, Static HTML, and Docker apps — enforcing Zero-Trust Auth, RBAC, and strict sandboxing automatically.';
+
                 const saveBtn = document.getElementById('extension-create-save');
                 if (saveBtn) saveBtn.style.display = 'none';
 
@@ -1767,131 +2824,34 @@ if (typeof loadHubWorkflows === 'function') loadHubWorkflows();
                 guideContainer.style.cssText = 'display: flex; flex-direction: column; gap: 14px; margin-top: 10px;';
 
                 guideContainer.innerHTML = `
-                    <!-- Step 1: Attachments & Knowledge Base Prompt -->
-                    <div style="background: var(--surface, #f8fafc); border: 1px solid var(--line, #e2e8f0); border-radius: 8px; padding: 14px 16px;">
-                        <div style="font-weight: 700; font-size: 14px; color: var(--ink, #0f172a); margin-bottom: 4px;">
-                            🧠 1. Agent Attachments &amp; Prompt
-                        </div>
-                        <div style="font-size: 13px; color: var(--muted, #475569); margin-bottom: 12px; line-height: 1.4;">
-                            Provide the official Knowledge Base specification and starter template to your AI coding agent (Cursor, Claude Code, Windsurf, Copilot, Antigravity, ChatGPT). Attach the files or copy the prompt:
-                        </div>
-
-                        <!-- Attachments Row -->
-                        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; margin-bottom: 14px;">
-                            <!-- Attachment 1: Knowledge Base -->
-                            <div style="background: var(--panel, #ffffff); border: 1px solid var(--line, #cbd5e1); border-radius: 6px; padding: 10px 12px; display: flex; flex-direction: column; justify-content: space-between;">
-                                <div style="display: flex; align-items: flex-start; gap: 8px; margin-bottom: 8px;">
-                                    <span style="font-size: 20px;">📄</span>
-                                    <div>
-                                        <div style="font-weight: 600; font-size: 12.5px; color: var(--ink, #0f172a);">create_app_knowledge_base.md</div>
-                                        <div style="font-size: 11.5px; color: var(--muted, #64748b);">Full API Reference, SDKs &amp; Security Specs</div>
-                                    </div>
-                                </div>
-                                <div style="display: flex; gap: 6px;">
-                                    <a href="/api/apps/docs/knowledge-base?download=true" id="download-kb-doc-btn" download="CREATE_APP_KNOWLEDGE_BASE.md" style="flex: 1; text-align: center; background: #f1f5f9; color: #0f172a; border: 1px solid #cbd5e1; border-radius: 4px; padding: 5px 8px; font-size: 11.5px; font-weight: 600; text-decoration: none; cursor: pointer;">
-                                        ⬇️ Download .md
-                                    </a>
-                                    <button type="button" id="copy-kb-text-btn" style="flex: 1; background: #f1f5f9; color: #0f172a; border: 1px solid #cbd5e1; border-radius: 4px; padding: 5px 8px; font-size: 11.5px; font-weight: 600; cursor: pointer;">
-                                        📋 Copy Spec
-                                    </button>
-                                </div>
-                            </div>
-
-                            <!-- Attachment 2: Starter Template -->
-                            <div style="background: var(--panel, #ffffff); border: 1px solid var(--line, #cbd5e1); border-radius: 6px; padding: 10px 12px; display: flex; flex-direction: column; justify-content: space-between;">
-                                <div style="display: flex; align-items: flex-start; gap: 8px; margin-bottom: 8px;">
-                                    <span style="font-size: 20px;">📦</span>
-                                    <div>
-                                        <div style="font-weight: 600; font-size: 12.5px; color: var(--ink, #0f172a);">perfient-app-template.zip</div>
-                                        <div style="font-size: 11.5px; color: var(--muted, #64748b);">Starter App Scaffold (Manifest, Router, UI)</div>
-                                    </div>
-                                </div>
-                                <div style="display: flex; gap: 6px;">
-                                    <a href="/api/apps/template/download" download="perfient-app-template.zip" style="flex: 1; text-align: center; background: #f1f5f9; color: #0f172a; border: 1px solid #cbd5e1; border-radius: 4px; padding: 5px 8px; font-size: 11.5px; font-weight: 600; text-decoration: none; cursor: pointer;">
-                                        ⬇️ Download .zip
-                                    </a>
-                                    <button type="button" id="copy-template-code-btn" style="flex: 1; background: #f1f5f9; color: #0f172a; border: 1px solid #cbd5e1; border-radius: 4px; padding: 5px 8px; font-size: 11.5px; font-weight: 600; cursor: pointer;">
-                                        📋 Copy Template
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- Prompt Card -->
-                        <div style="border-top: 1px solid var(--line, #e2e8f0); padding-top: 10px;">
-                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 6px;">
-                                <div style="font-weight: 600; font-size: 12.5px; color: var(--ink, #0f172a);">
-                                    🤖 AI Coding Agent Prompt
-                                </div>
-                                <div style="display: flex; gap: 6px;">
-                                    <button type="button" id="copy-agent-prompt-btn" style="background: #0284c7; color: white; border: none; border-radius: 4px; padding: 5px 10px; font-size: 11.5px; font-weight: 600; cursor: pointer; transition: background 0.2s;">
-                                        📋 Copy Prompt
-                                    </button>
-                                    <button type="button" id="copy-full-bundle-btn" style="background: #475569; color: white; border: none; border-radius: 4px; padding: 5px 10px; font-size: 11.5px; font-weight: 600; cursor: pointer; transition: background 0.2s;" title="Copies Prompt + Full Knowledge Base + Starter Code into a single clipboard payload">
-                                        📋 Copy Full Bundle (Prompt + KB + Template)
-                                    </button>
-                                </div>
-                            </div>
-                            <pre id="agent-prompt-text" style="background: #0f172a; color: #f8fafc; padding: 12px; border-radius: 6px; font-size: 11.5px; overflow-x: auto; max-height: 180px; white-space: pre-wrap; font-family: monospace; line-height: 1.5;">You are an expert developer building an App Package for PerfientOS.
-
-Reference Documents Attached:
-1. create_app_knowledge_base.md (API Reference & Specifications)
-2. perfient-app-template.zip (Starter Scaffold)
-
-Target App: &lt;app-id&gt; (e.g., my-notes)
-Target Name: &lt;App Name&gt; (e.g., Smart Notes)
-
-Produce the complete application structure following PerfientOS specifications:
-1. perfient.yaml: Manifest with id, name, version, runtime: python:3.12, entrypoints (backend: backend/router.py:router and frontend: frontend/index.html), builtin: false.
-2. permissions.yaml: Storage read/write paths, model permissions, and allowed network hosts.
-3. backend/router.py: FastAPI APIRouter(prefix="/api/&lt;app-id&gt;") using from core.sdk import get_sdk; sdk = get_sdk("&lt;app-id&gt;"), authenticating user routes via sdk.auth.require_user(request), scoping SQLite records per user, and using only Python stdlib or Core OS packages (fastapi, pydantic, requests, httpx, PyYAML, aiohttp, beautifulsoup4, Pillow).
-4. frontend/index.html: Self-contained, offline-capable HTML/JS/CSS interface (no external CDNs; use relative asset paths) served at /apps/&lt;app-id&gt;/ that calls root-relative /api/&lt;app-id&gt;/... endpoints with credentials: "same-origin".
-5. README.md: Human setup and usage instructions.
-
-Security Compliance (Must score 100/100 on AST Scanner):
-- Never hardcode secrets, passwords, or raw API keys.
-- Never use eval(), exec(), compile(), ctypes, pty, __import__(), os.system(), or subprocess with shell=True.
-- Never reference forbidden paths (/etc/shadow, /var/run/docker.sock, ../..).
-- Restrict all file operations to paths declared in permissions.yaml.</pre>
-                        </div>
-                    </div>
-
-                    <!-- Step 2: Package using Universal Standard Tools -->
-                    <div style="background: var(--surface, #f8fafc); border: 1px solid var(--line, #e2e8f0); border-radius: 8px; padding: 14px 16px;">
+                    <div style="background: var(--surface, #f8fafc); border: 1px solid var(--line, #e2e8f0); border-radius: 8px; padding: 16px;">
                         <div style="font-weight: 700; font-size: 14px; margin-bottom: 6px; color: var(--ink, #0f172a);">
-                            📦 2. Universal Packaging (Standard OS Tools)
+                            📦 Zero-Config App Import &amp; Security Sandbox
                         </div>
-                        <div style="font-size: 13px; color: var(--muted, #475569); line-height: 1.5;">
-                            No proprietary CLI required. Package your app folder into a <strong><code>.zip</code></strong> archive using any standard OS tool:
-                        </div>
-                        <div style="background: #1e293b; color: #38bdf8; padding: 10px 12px; border-radius: 6px; font-size: 12px; font-family: monospace; margin: 8px 0; line-height: 1.7;">
-                            <span style="color: #94a3b8;"># Windows (PowerShell):</span><br/>
-                            Compress-Archive -Path .\* -DestinationPath ..\my-app.zip -Force<br/><br/>
-                            <span style="color: #94a3b8;"># Linux / macOS (Terminal):</span><br/>
-                            cd my-app && zip -r ../my-app.zip .<br/><br/>
-                            <span style="color: #94a3b8;"># Universal Python (Any OS):</span><br/>
-                            python -m zipfile -c my-app.zip *
-                        </div>
-                        <div style="font-size: 12px; color: #b45309; background: #fef3c7; padding: 6px 10px; border-radius: 4px; margin-top: 6px;">
-                            ⚠️ <strong>Important:</strong> Ensure <code>perfient.yaml</code> is located at the root of the <code>.zip</code> archive (not wrapped inside an extra parent folder).
-                        </div>
-                    </div>
-
-                    <!-- Step 3: Import -->
-                    <div style="background: var(--surface, #f8fafc); border: 1px solid var(--line, #e2e8f0); border-radius: 8px; padding: 14px 16px;">
-                        <div style="font-weight: 700; font-size: 14px; margin-bottom: 6px; color: var(--ink, #0f172a);">
-                            🚀 3. Install in PerfientOS
-                        </div>
-                        <div style="font-size: 13px; color: var(--muted, #475569); line-height: 1.5; margin-bottom: 10px;">
-                            Upload your generated zip archive directly into PerfientOS. The security scanner will verify and enable the app automatically:
+                        <div style="font-size: 13px; color: var(--muted, #475569); line-height: 1.5; margin-bottom: 14px;">
+                            No custom PerfientOS template required. Upload an unmodified <code>.zip</code> archive or select a box directory — PerfientOS audits the source, builds inside an isolated sandbox container, and configures gateway authentication &amp; egress rules.
                         </div>
                         <div style="display: flex; gap: 8px; align-items: center;">
-                            <button type="button" id="open-import-from-create-app" style="background: #059669; color: white; border: none; border-radius: 6px; padding: 8px 16px; font-size: 13px; font-weight: 600; cursor: pointer; transition: background 0.2s;">
-                                📦 Import App Package (.zip)
+                            <button type="button" id="open-import-from-create-app" style="background: #059669; color: white; border: none; border-radius: 6px; padding: 9px 18px; font-size: 13px; font-weight: 600; cursor: pointer;">
+                                📦 Import App (.zip / Folder)
                             </button>
-                            <span style="font-size: 12px; color: var(--muted, #64748b);">
-                                Full documentation: <code>docs/CREATE_APP_KNOWLEDGE_BASE.md</code>
-                            </span>
+                        </div>
+                    </div>
+                    <div style="background: var(--surface, #f8fafc); border: 1px solid var(--line, #e2e8f0); border-radius: 8px; padding: 16px;">
+                        <div style="font-weight: 700; font-size: 14px; margin-bottom: 6px; color: var(--ink, #0f172a);">
+                            📘 Platform API Doc for Coding Agents (Files &amp; Models)
+                        </div>
+                        <div style="font-size: 13px; color: var(--muted, #475569); line-height: 1.5; margin-bottom: 12px;">
+                            Share this specification with Cursor, Claude Code, Google AI Studio, or Lovable so external apps can use <code>window.Perfient.storage</code>, <code>/api/apps/{appId}/files</code>, and Perfient's brokered local/cloud AI endpoints (<code>window.Perfient.ai</code> / <code>/api/apps-ai/*</code>).
+                        </div>
+                        <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                            <button type="button" id="download-platform-api-doc-btn" style="background: #0284c7; color: white; border: none; border-radius: 6px; padding: 8px 14px; font-size: 12.5px; font-weight: 600; cursor: pointer;">
+                                ⬇️ Download Platform API (.md)
+                            </button>
+                            <button type="button" id="copy-platform-api-doc-btn" style="background: #334155; color: white; border: none; border-radius: 6px; padding: 8px 14px; font-size: 12.5px; font-weight: 600; cursor: pointer;">
+                                📋 Copy API Doc
+                            </button>
+                            <span id="platform-api-doc-status" style="font-size: 12px; color: #059669;"></span>
                         </div>
                     </div>
                 `;
@@ -1899,149 +2859,15 @@ Security Compliance (Must score 100/100 on AST Scanner):
                 fields.appendChild(guideContainer);
 
                 setTimeout(() => {
-                    const copyBtn = document.getElementById('copy-agent-prompt-btn');
-                    if (copyBtn) {
-                        copyBtn.onclick = () => {
-                            const promptText = document.getElementById('agent-prompt-text').textContent;
-                            navigator.clipboard.writeText(promptText).then(() => {
-                                copyBtn.textContent = '✅ Copied!';
-                                setTimeout(() => { copyBtn.textContent = '📋 Copy Prompt'; }, 2000);
-                            });
-                        };
-                    }
-
-                    const dlKbBtn = document.getElementById('download-kb-doc-btn');
-                    if (dlKbBtn) {
-                        dlKbBtn.onclick = async (e) => {
-                            e.preventDefault();
-                            const origText = dlKbBtn.textContent;
-                            dlKbBtn.textContent = 'Downloading...';
-                            try {
-                                let text = '';
-                                try {
-                                    const res = await fetch('/api/apps/docs/knowledge-base');
-                                    if (res.ok) {
-                                        const data = await res.json();
-                                        text = data.markdown || '';
-                                    }
-                                } catch (_) {}
-                                if (!text || text.length < 500) {
-                                    try {
-                                        const res2 = await fetch('https://perfient.com/docs/CREATE_APP_KNOWLEDGE_BASE.md');
-                                        if (res2.ok) text = await res2.text();
-                                    } catch (_) {}
-                                }
-                                if (text && text.length >= 50) {
-                                    const blob = new Blob([text], { type: 'text/markdown;charset=utf-8' });
-                                    const blobUrl = URL.createObjectURL(blob);
-                                    const a = document.createElement('a');
-                                    a.href = blobUrl;
-                                    a.download = 'CREATE_APP_KNOWLEDGE_BASE.md';
-                                    document.body.appendChild(a);
-                                    a.click();
-                                    document.body.removeChild(a);
-                                    setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
-                                } else {
-                                    window.location.href = '/api/apps/docs/knowledge-base?download=true';
-                                }
-                            } catch (err) {
-                                window.location.href = '/api/apps/docs/knowledge-base?download=true';
-                            }
-                            setTimeout(() => { dlKbBtn.textContent = origText; }, 1500);
-                        };
-                    }
-
-                    const copyKbBtn = document.getElementById('copy-kb-text-btn');
-                    if (copyKbBtn) {
-                        copyKbBtn.onclick = async () => {
-                            copyKbBtn.textContent = 'Fetching...';
-                            try {
-                                let markdown = '';
-                                try {
-                                    const res = await fetch('/api/apps/docs/knowledge-base');
-                                    if (res.ok) {
-                                        const data = await res.json();
-                                        markdown = data.markdown || '';
-                                    }
-                                } catch (_) {}
-                                if (!markdown || markdown.length < 500) {
-                                    try {
-                                        const res2 = await fetch('https://perfient.com/docs/CREATE_APP_KNOWLEDGE_BASE.md');
-                                        if (res2.ok) markdown = await res2.text();
-                                    } catch (_) {}
-                                }
-                                await navigator.clipboard.writeText(markdown);
-                                copyKbBtn.textContent = '✅ Copied Spec!';
-                            } catch (e) {
-                                copyKbBtn.textContent = '❌ Failed';
-                            }
-                            setTimeout(() => { copyKbBtn.textContent = '📋 Copy Spec'; }, 2000);
-                        };
-                    }
-
-                    const copyTemplateBtn = document.getElementById('copy-template-code-btn');
-                    if (copyTemplateBtn) {
-                        copyTemplateBtn.onclick = async () => {
-                            copyTemplateBtn.textContent = 'Fetching...';
-                            try {
-                                const res = await fetch('/api/apps/template/files');
-                                const data = await res.json();
-                                const files = data.files || {};
-                                let bundle = "# PERFIENTOS STARTER APP TEMPLATE\n\n";
-                                for (const [fname, content] of Object.entries(files)) {
-                                    bundle += `=== FILE: ${fname} ===\n${content}\n\n`;
-                                }
-                                await navigator.clipboard.writeText(bundle);
-                                copyTemplateBtn.textContent = '✅ Copied Template!';
-                            } catch (e) {
-                                copyTemplateBtn.textContent = '❌ Failed';
-                            }
-                            setTimeout(() => { copyTemplateBtn.textContent = '📋 Copy Template'; }, 2000);
-                        };
-                    }
-
-                    const copyBundleBtn = document.getElementById('copy-full-bundle-btn');
-                    if (copyBundleBtn) {
-                        copyBundleBtn.onclick = async () => {
-                            copyBundleBtn.textContent = 'Assembling Bundle...';
-                            try {
-                                const promptText = document.getElementById('agent-prompt-text').textContent;
-                                const [kbRes, tmplRes] = await Promise.all([
-                                    fetch('/api/apps/docs/knowledge-base'),
-                                    fetch('/api/apps/template/files')
-                                ]);
-                                const kbData = await kbRes.json();
-                                const tmplData = await tmplRes.json();
-
-                                let masterBundle = `${promptText}\n\n`;
-                                masterBundle += `=========================================\n`;
-                                masterBundle += `DOCUMENT 1: CREATE_APP_KNOWLEDGE_BASE.md\n`;
-                                masterBundle += `=========================================\n\n`;
-                                masterBundle += `${kbData.markdown || ''}\n\n`;
-                                masterBundle += `=========================================\n`;
-                                masterBundle += `DOCUMENT 2: STARTER TEMPLATE FILES\n`;
-                                masterBundle += `=========================================\n\n`;
-                                for (const [fname, content] of Object.entries(tmplData.files || {})) {
-                                    masterBundle += `--- FILE: ${fname} ---\n${content}\n\n`;
-                                }
-
-                                await navigator.clipboard.writeText(masterBundle);
-                                copyBundleBtn.textContent = '✅ Copied Full Bundle!';
-                            } catch (e) {
-                                copyBundleBtn.textContent = '❌ Failed';
-                            }
-                            setTimeout(() => { copyBundleBtn.textContent = '📋 Copy Full Bundle (Prompt + KB + Template)'; }, 2500);
-                        };
-                    }
-
                     const importBtn = document.getElementById('open-import-from-create-app');
                     if (importBtn) {
                         importBtn.onclick = () => {
-                            document.getElementById('extension-create-dialog').close();
-                            const importDlg = document.getElementById('app-package-import-dialog');
-                            if (importDlg) importDlg.showModal();
+                            document.getElementById('extension-create-dialog')?.close();
+                            if (typeof openAppPackageImportDialog === 'function') openAppPackageImportDialog();
+                            else document.getElementById('app-package-import-dialog')?.showModal();
                         };
                     }
+                    bindPlatformApiDocButtons('download-platform-api-doc-btn', 'copy-platform-api-doc-btn', 'platform-api-doc-status');
                 }, 50);
                 dialog.showModal();
                 return;
@@ -2173,6 +2999,11 @@ Security Compliance (Must score 100/100 on AST Scanner):
                         set('output_dest_type', existing.output_destination.type || 'storage');
                         set('output_dest_path', existing.output_destination.path || '');
                         set('output_dest_label', existing.output_destination.label || existing.output_destination.description || '');
+                    }
+                    if (existing.default_inputs && typeof existing.default_inputs === 'object' && Object.keys(existing.default_inputs).length > 0) {
+                        set('default_inputs_raw', JSON.stringify(existing.default_inputs, null, 2));
+                    } else {
+                        set('default_inputs_raw', '');
                     }
                     if (existing.steps) {
                         set('steps_raw', dumpWorkflowStepsYaml(existing.steps));
@@ -5413,7 +6244,8 @@ if (typeof loadHubWorkflows === 'function') loadHubWorkflows();
                         let securityChipHtml = '';
                         if (item.package) {
                             const secStatus = (item.security_status || 'VERIFIED').toUpperCase();
-                            securityChipHtml = `<span class="app-security-chip">🛡️ ${secStatus} (${item.security_score ?? 100}%)</span>`;
+                            const tierChip = item.trust_tier ? ` · ${escapeHtml(formatTrustTierLabel(item.trust_tier))}` : '';
+                            securityChipHtml = `<span class="app-security-chip">🛡️ ${secStatus} (${item.security_score ?? 100}%)${tierChip}</span>`;
                         }
 
                         let compsHtml = '';
@@ -5562,7 +6394,20 @@ if (typeof loadHubWorkflows === 'function') loadHubWorkflows();
                             moreMenu.appendChild(itemToggle);
                         }
 
-                        // Menu Item 4: Edit App
+                        // Menu Item 4: Security & Access Policy
+                        if (item.package && !isUninstalled) {
+                            const itemPolicy = document.createElement('button');
+                            itemPolicy.type = 'button';
+                            itemPolicy.className = 'app-more-item';
+                            itemPolicy.innerHTML = '🔒 Security &amp; Access';
+                            itemPolicy.addEventListener('click', () => {
+                                moreMenu.classList.remove('open');
+                                openAppSecurityPolicyDialog(item.id, item.name || item.id);
+                            });
+                            moreMenu.appendChild(itemPolicy);
+                        }
+
+                        // Menu Item 5: Edit App
                         if (!item.core_app && !isUninstalled) {
                             const itemEdit = document.createElement('button');
                             itemEdit.type = 'button';
@@ -7127,6 +7972,7 @@ list.appendChild(card);
                 values.trigger_type = field('trigger_type') || 'manual';
                 values.schedule = field('schedule') || null;
                 values.event_trigger = field('event_trigger') || null;
+                values.default_inputs = parseWorkflowDefaultInputs(field('default_inputs_raw'));
                 const destType = field('output_dest_type') || 'storage';
                 const destPath = field('output_dest_path') || '/data/Documents/Workflow_Outcomes';
                 const destLabel = field('output_dest_label') || `Perfient Storage: ${destPath}`;

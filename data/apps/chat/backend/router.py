@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 
 import server
 from core.config import (
+    CHAT_MODEL_NAME,
     CODE_RUNNER_IMAGE,
     CODE_STORAGE_HOST_PATH,
     DATA_DIR,
@@ -646,9 +647,17 @@ def orchestrate_prompt_and_context(req: server.ChatRequest) -> dict:
     if re.search(img_keywords, prompt_lower) or prompt_lower.startswith(("draw ", "image of ", "generate image")):
         is_image = True
 
-    code_keywords = r'\b(code|function|class|script|python|javascript|typescript|rust|golang|html|css|bug|syntax|error|refactor|compile|build|repo|git|test|api|endpoint|backend|frontend|sql|docker|bash|powershell)\b'
-    has_code_attachment = any(Path(att.name).suffix.lower() in getattr(server, "TEXT_EXTENSIONS", set()) for att in (req.attachments or []))
-    is_code = bool(req.target_folder or req.project_path or req.project_context or re.search(code_keywords, prompt_lower) or has_code_attachment)
+    code_keywords = r'\b(python|javascript|typescript|rust|golang|html|css|refactor|compile|traceback|syntaxerror|typeerror|importerror|dockerfile|docker\s+compose|powershell|bash\s+script|shell\s+script|git\s+(?:commit|push|pull|diff|rebase|merge|branch)|unit\s+test|pytest|write\s+(?:a\s+)?(?:script|code|function|class)|debug\s+(?:this|my|the)\s+(?:code|script|bug|error)|api\s+endpoint|sql\s+query|source\s+code|backend|frontend|regex)\b'
+    _code_attachment_extensions = {
+        ".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".go", ".rs", ".java",
+        ".c", ".cpp", ".cc", ".h", ".hpp", ".cs", ".rb", ".php", ".sh", ".bash",
+        ".ps1", ".sql", ".html", ".css", ".scss", ".vue", ".svelte", ".kt", ".swift",
+    }
+    has_code_attachment = any(
+        Path(att.name).suffix.lower() in _code_attachment_extensions
+        for att in (req.attachments or [])
+    )
+    is_code = bool(req.project_context or re.search(code_keywords, prompt_lower) or has_code_attachment)
 
     if req.mode == "code":
         intent = "code_development"
@@ -668,7 +677,7 @@ def orchestrate_prompt_and_context(req: server.ChatRequest) -> dict:
     elif any(kw in prompt_lower for kw in ["search web", "google", "news", "latest", "lookup", "who is", "weather", "stock price"]):
         intent = "web_research"
         mode = "chat"
-    elif any(kw in prompt_lower for kw in ["files", "folder", "directory", "storage", "list files", "find file"]):
+    elif req.target_folder or any(kw in prompt_lower for kw in ["files", "folder", "directory", "storage", "list files", "find file"]):
         intent = "file_inspection"
         mode = "chat"
     else:
@@ -717,7 +726,9 @@ def orchestrate_prompt_and_context(req: server.ChatRequest) -> dict:
         tools = ["filesystem_inspector", "read_storage", "document_search"]
 
     # 4. Folder Context Generation
-    target_folder_path = req.target_folder or req.project_path
+    target_folder_path = req.target_folder or (req.project_path if mode == "code" else None)
+    if not target_folder_path and mode != "code":
+        req.project_path = None
     if target_folder_path:
         try:
             folder_dir = server._safe_data_path(target_folder_path)
@@ -759,19 +770,37 @@ def orchestrate_prompt_and_context(req: server.ChatRequest) -> dict:
     if req.target_plugin:
         raw_prompt = f"{raw_prompt}\n\n[Connected Plugin: {req.target_plugin}]"
 
-    # Specialized local model assignment by workload (Smart Router)
-    router_aliases = {"local", "qwen-coder", "user.my-local-agent-router", LOCAL_ROUTER_MODEL, "smart"}
-    if mode == "code" or agent_id == "coding" or intent == "code_engineering":
-        if not req.model or req.model in router_aliases:
+    # Specialized local model assignment: respect explicit UI/API selection first,
+    # then route Smart Router requests by workload (defaulting general chat to CHAT_MODEL_NAME).
+    router_aliases = {"", "local", "auto", "smart", "none", "user.my-local-agent-router", LOCAL_ROUTER_MODEL}
+    explicit_req_model = (req.model or "").strip()
+    if explicit_req_model.lower() == "qwen-coder":
+        explicit_req_model = QWEN_CODER_MODEL
+    selected_dropdown = (getattr(req, "frontier_model", "") or "").strip()
+
+    if explicit_req_model and explicit_req_model not in router_aliases and explicit_req_model.lower() not in {"local", "auto", "smart", "none", "user.my-local-agent-router"}:
+        req.model = explicit_req_model
+    elif (
+        selected_dropdown
+        and not _is_frontier_cloud_model(selected_dropdown)
+        and selected_dropdown not in router_aliases
+        and selected_dropdown.lower() not in {"local", "auto", "smart", "none", "gaia", "user.my-local-agent-router", "smart (local)"}
+    ):
+        req.model = QWEN_CODER_MODEL if selected_dropdown.lower() == "qwen-coder" else selected_dropdown
+    else:
+        default_chat_model = (
+            os.environ.get("CHAT_MODEL_NAME")
+            or getattr(server, "CHAT_MODEL_NAME", "")
+            or CHAT_MODEL_NAME
+        ).strip() or CHAT_MODEL_NAME
+        if mode == "code" or agent_id == "coding" or intent in {"code_development", "code_engineering"}:
             req.model = QWEN_CODER_MODEL
-    elif any(att.kind == "image" for att in (req.attachments or [])) or any(kw in prompt_lower for kw in ["mockup", "ui design", "extract text", "screenshot", "ocr", "visual"]):
-        if not req.model or req.model in router_aliases:
+        elif any(att.kind == "image" for att in (req.attachments or [])) or any(kw in prompt_lower for kw in ["mockup", "ui design", "extract text", "screenshot", "ocr", "visual"]):
             req.model = QWEN_VL_MODEL
-    elif intent == "data_analysis" or any(kw in prompt_lower for kw in ["json", "schema", "reasoning", "logic", "breakdown", "step by step", "structured"]):
-        if not req.model or req.model in router_aliases:
+        elif intent == "data_analysis" or any(kw in prompt_lower for kw in ["json", "schema", "reasoning", "logic", "breakdown", "step by step", "structured"]):
             req.model = GEMMA_LOGIC_MODEL
-    elif not req.model or req.model in router_aliases:
-        req.model = QWEN_CODER_MODEL
+        else:
+            req.model = default_chat_model
 
     req.prompt = raw_prompt
     req.mode = mode
@@ -951,9 +980,21 @@ def generate_follow_up_suggestions(prompt: str, content: str, intent: str, plan:
 
 
 @router.post('/api/chat')
-def chat(req: server.ChatRequest):
+def chat(req: server.ChatRequest, request: Request = None):
     start_time = time.monotonic()
     orchestration = orchestrate_prompt_and_context(req)
+    try:
+        from core.apps.security_gateway import check_user_agent_access, resolve_session_user
+
+        user = resolve_session_user(request)
+        target_agent = (orchestration.get("agent") or {}).get("id") or "general"
+        allowed, code, reason = check_user_agent_access(user, target_agent)
+        if not allowed:
+            raise HTTPException(status_code=code, detail=reason)
+    except HTTPException:
+        raise
+    except Exception:
+        pass
     result = server._chat_impl(req)
     duration = round(time.monotonic() - start_time, 2)
     result["duration_seconds"] = duration
@@ -1022,6 +1063,18 @@ def _is_frontier_cloud_model(model_name: str) -> bool:
 def chat_stream(req: server.ChatRequest, request: Request):
     start_time = time.monotonic()
     orchestration = orchestrate_prompt_and_context(req)
+    try:
+        from core.apps.security_gateway import check_user_agent_access, resolve_session_user
+
+        user = resolve_session_user(request)
+        target_agent = (orchestration.get("agent") or {}).get("id") or "general"
+        allowed, code, reason = check_user_agent_access(user, target_agent)
+        if not allowed:
+            raise HTTPException(status_code=code, detail=reason)
+    except HTTPException:
+        raise
+    except Exception:
+        pass
 
     frontier_model = (req.frontier_model or "").strip()
     if _is_frontier_cloud_model(frontier_model):

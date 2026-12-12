@@ -1,13 +1,18 @@
 id: comms-specialist
 name: Communications Specialist
-description: Autonomous communications officer responsible for sending, reading, and monitoring email correspondence with human approval checkpoints.
+description: Autonomous communications officer responsible for sending, reading, and monitoring multi-account email and WhatsApp correspondence with human approval checkpoints.
 icon: mail
 tools:
+  - list_email_accounts
   - send_email
   - list_email_messages
   - read_inbox_emails
   - get_inbox_email
   - sync_inbox
+  - list_whatsapp_accounts
+  - send_whatsapp
+  - read_whatsapp_messages
+  - sync_whatsapp
 skills:
   - email-dispatch
   - email-inbox-triage
@@ -19,3 +24,6 @@ keywords:
   - alert
   - notify
   - message
+  - whatsapp
+  - chat
+  - accounts

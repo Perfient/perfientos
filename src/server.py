@@ -171,6 +171,13 @@ async def track_activity_middleware(request: Request, call_next):
     return await call_next(request)
 
 
+@app.middleware("http")
+async def app_security_gateway_middleware(request: Request, call_next):
+    from core.apps.security_gateway import enforce_app_security_middleware
+
+    return await enforce_app_security_middleware(request, call_next)
+
+
 
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
 
@@ -759,6 +766,8 @@ class ChatRecord(BaseModel):
 
     agent_id: str | None = "general"
 
+    unread_count: int = 0
+
 
 
 
@@ -795,7 +804,9 @@ with _connect_chat_db() as connection:
 
             project TEXT DEFAULT '',
 
-            agent_id TEXT DEFAULT 'general'
+            agent_id TEXT DEFAULT 'general',
+
+            unread_count INTEGER NOT NULL DEFAULT 0
 
         )
 
@@ -812,6 +823,14 @@ with _connect_chat_db() as connection:
     try:
 
         connection.execute("ALTER TABLE chats ADD COLUMN agent_id TEXT DEFAULT 'general'")
+
+    except Exception:
+
+        pass
+
+    try:
+
+        connection.execute("ALTER TABLE chats ADD COLUMN unread_count INTEGER NOT NULL DEFAULT 0")
 
     except Exception:
 
@@ -2047,20 +2066,33 @@ def _get_comm_hub():
         return None
 
 
-def tool_sync_inbox(limit: int = 30) -> dict:
-    """Connect to IMAP server, fetch incoming emails, and save new ones locally."""
+def tool_list_email_accounts() -> dict:
+    """List all configured email accounts, default selection, and unread counts."""
+    mod = _get_comm_hub()
+    if not mod or not hasattr(mod, "list_email_accounts_direct"):
+        return {"error": "Communication Hub is not active or missing list_email_accounts_direct."}
+    return mod.list_email_accounts_direct()
+
+
+def tool_sync_inbox(limit: int = 30, account_id: str | None = None) -> dict:
+    """Connect to IMAP server(s), fetch incoming emails, and save new ones locally."""
     mod = _get_comm_hub()
     if not mod or not hasattr(mod, "sync_inbox_direct"):
         return {"error": "Communication Hub is not active or missing sync_inbox_direct."}
-    return mod.sync_inbox_direct(limit=limit)
+    return mod.sync_inbox_direct(limit=limit, account_id=account_id)
 
 
-def tool_read_inbox_emails(unread_only: bool = False, query: str = "", limit: int = 50) -> dict:
+def tool_read_inbox_emails(
+    unread_only: bool = False,
+    query: str = "",
+    limit: int = 50,
+    account_id: str | None = None,
+) -> dict:
     """List received emails stored in local database with search/filter options."""
     mod = _get_comm_hub()
     if not mod or not hasattr(mod, "list_inbox_emails_direct"):
         return {"error": "Communication Hub is not active or missing list_inbox_emails_direct."}
-    return mod.list_inbox_emails_direct(unread_only=unread_only, query=query, limit=limit)
+    return mod.list_inbox_emails_direct(unread_only=unread_only, query=query, limit=limit, account_id=account_id)
 
 
 def tool_get_inbox_email(msg_id: str, mark_as_read: bool = True) -> dict:
@@ -2071,20 +2103,74 @@ def tool_get_inbox_email(msg_id: str, mark_as_read: bool = True) -> dict:
     return mod.get_inbox_email_direct(msg_id=msg_id, mark_as_read=mark_as_read)
 
 
-def tool_send_email(recipient: str, subject: str, body: str, html: str | None = None, agent_id: str = "agent") -> dict:
+def tool_send_email(
+    recipient: str,
+    subject: str,
+    body: str,
+    html: str | None = None,
+    agent_id: str = "agent",
+    account_id: str | None = None,
+) -> dict:
     """Send or queue an outgoing email via SMTP with security policy checks."""
     mod = _get_comm_hub()
     if not mod or not hasattr(mod, "send_email_direct"):
         return {"error": "Communication Hub is not active or missing send_email_direct."}
-    return mod.send_email_direct(recipient=recipient, subject=subject, body=body, html=html, agent_id=agent_id)
+    return mod.send_email_direct(
+        recipient=recipient, subject=subject, body=body, html=html, agent_id=agent_id, account_id=account_id
+    )
 
 
-def tool_list_email_messages(limit: int = 50) -> dict:
+def tool_list_email_messages(limit: int = 50, account_id: str | None = None) -> dict:
     """List sent and queued email messages."""
     mod = _get_comm_hub()
     if not mod or not hasattr(mod, "list_email_messages_direct"):
         return {"error": "Communication Hub is not active or missing list_email_messages_direct."}
-    return mod.list_email_messages_direct(limit=limit)
+    return mod.list_email_messages_direct(limit=limit, account_id=account_id)
+
+
+def tool_list_whatsapp_accounts() -> dict:
+    """List configured WhatsApp accounts, modes, and unread counts."""
+    mod = _get_comm_hub()
+    if not mod or not hasattr(mod, "list_whatsapp_accounts_direct"):
+        return {"error": "Communication Hub is not active or missing list_whatsapp_accounts_direct."}
+    return mod.list_whatsapp_accounts_direct()
+
+
+def tool_send_whatsapp(
+    recipient: str,
+    body: str,
+    account_id: str | None = None,
+    agent_id: str = "agent",
+) -> dict:
+    """Send or queue an outgoing WhatsApp message."""
+    mod = _get_comm_hub()
+    if not mod or not hasattr(mod, "send_whatsapp_direct"):
+        return {"error": "Communication Hub is not active or missing send_whatsapp_direct."}
+    return mod.send_whatsapp_direct(recipient=recipient, body=body, account_id=account_id, agent_id=agent_id)
+
+
+def tool_read_whatsapp_messages(
+    unread_only: bool = False,
+    query: str = "",
+    limit: int = 50,
+    account_id: str | None = None,
+    peer_number: str = "",
+) -> dict:
+    """List and search archived inbound and outbound WhatsApp messages."""
+    mod = _get_comm_hub()
+    if not mod or not hasattr(mod, "read_whatsapp_messages_direct"):
+        return {"error": "Communication Hub is not active or missing read_whatsapp_messages_direct."}
+    return mod.read_whatsapp_messages_direct(
+        unread_only=unread_only, query=query, limit=limit, account_id=account_id, peer_number=peer_number
+    )
+
+
+def tool_sync_whatsapp(limit: int = 30, account_id: str | None = None) -> dict:
+    """Fetch recent messages from connected WhatsApp bridge account(s)."""
+    mod = _get_comm_hub()
+    if not mod or not hasattr(mod, "sync_whatsapp_direct"):
+        return {"error": "Communication Hub is not active or missing sync_whatsapp_direct."}
+    return mod.sync_whatsapp_direct(limit=limit, account_id=account_id)
 
 
 # Register the document and communication tools alongside the filesystem tools.
@@ -2093,11 +2179,16 @@ TOOL_FUNCTIONS.update({
     "search_documents": tool_search_documents,
     "read_document": tool_read_document,
     "list_documents": tool_list_documents,
+    "list_email_accounts": tool_list_email_accounts,
     "sync_inbox": tool_sync_inbox,
     "read_inbox_emails": tool_read_inbox_emails,
     "get_inbox_email": tool_get_inbox_email,
     "send_email": tool_send_email,
     "list_email_messages": tool_list_email_messages,
+    "list_whatsapp_accounts": tool_list_whatsapp_accounts,
+    "send_whatsapp": tool_send_whatsapp,
+    "read_whatsapp_messages": tool_read_whatsapp_messages,
+    "sync_whatsapp": tool_sync_whatsapp,
 })
 
 
@@ -2109,14 +2200,22 @@ DOC_TOOL_SCHEMAS = [
 ]
 
 EMAIL_TOOL_SCHEMAS = [
-    {"type":"function","function":{"name":"sync_inbox","description":"Connect to configured IMAP server, fetch incoming emails, and save new ones locally in private storage.","parameters":{"type":"object","properties":{"limit":{"type":"integer"}},"required":[]}}},
-    {"type":"function","function":{"name":"read_inbox_emails","description":"List and filter incoming emails received in the local inbox archive. Can filter by unread status and search keywords.","parameters":{"type":"object","properties":{"unread_only":{"type":"boolean"},"query":{"type":"string"},"limit":{"type":"integer"}},"required":[]}}},
+    {"type":"function","function":{"name":"list_email_accounts","description":"List all configured email accounts, their IDs, labels, default status, and unread message counts.","parameters":{"type":"object","properties":{},"required":[]}}},
+    {"type":"function","function":{"name":"sync_inbox","description":"Connect to configured IMAP server(s), fetch incoming emails, and save new ones locally in private storage.","parameters":{"type":"object","properties":{"limit":{"type":"integer"},"account_id":{"type":"string"}},"required":[]}}},
+    {"type":"function","function":{"name":"read_inbox_emails","description":"List and filter incoming emails received in the local inbox archive. Can filter by account_id, unread status, and search keywords.","parameters":{"type":"object","properties":{"unread_only":{"type":"boolean"},"query":{"type":"string"},"limit":{"type":"integer"},"account_id":{"type":"string"}},"required":[]}}},
     {"type":"function","function":{"name":"get_inbox_email","description":"Retrieve full body text, headers, and metadata of a specific received email by its ID.","parameters":{"type":"object","properties":{"msg_id":{"type":"string"},"mark_as_read":{"type":"boolean"}},"required":["msg_id"]}}},
-    {"type":"function","function":{"name":"send_email","description":"Send or queue an email message via SMTP. Internal domain recipients are sent immediately; external recipients may queue for human approval depending on security policies.","parameters":{"type":"object","properties":{"recipient":{"type":"string"},"subject":{"type":"string"},"body":{"type":"string"},"html":{"type":"string"}},"required":["recipient","subject","body"]}}},
-    {"type":"function","function":{"name":"list_email_messages","description":"List recent outgoing emails, their dispatch status (sent, pending_approval, failed), and timestamps.","parameters":{"type":"object","properties":{"limit":{"type":"integer"}},"required":[]}}},
+    {"type":"function","function":{"name":"send_email","description":"Send or queue an email message via SMTP from the default or specified account_id. Internal domain recipients send immediately; external recipients may queue for human approval.","parameters":{"type":"object","properties":{"recipient":{"type":"string"},"subject":{"type":"string"},"body":{"type":"string"},"html":{"type":"string"},"account_id":{"type":"string"}},"required":["recipient","subject","body"]}}},
+    {"type":"function","function":{"name":"list_email_messages","description":"List recent outgoing emails, their dispatch status (sent, pending_approval, failed), account, and timestamps.","parameters":{"type":"object","properties":{"limit":{"type":"integer"},"account_id":{"type":"string"}},"required":[]}}},
 ]
 
-ALL_TOOL_SCHEMAS = {t["function"]["name"]: t for t in (FILESYSTEM_TOOLS + DOC_TOOL_SCHEMAS + EMAIL_TOOL_SCHEMAS)}
+WHATSAPP_TOOL_SCHEMAS = [
+    {"type":"function","function":{"name":"list_whatsapp_accounts","description":"List all configured WhatsApp accounts, connection modes (waha, evolution, meta_cloud), statuses, and unread counts.","parameters":{"type":"object","properties":{},"required":[]}}},
+    {"type":"function","function":{"name":"send_whatsapp","description":"Send or queue a WhatsApp text message to a phone number (E.164 format) via the default or specified account_id. Untrusted recipients queue for human approval.","parameters":{"type":"object","properties":{"recipient":{"type":"string"},"body":{"type":"string"},"account_id":{"type":"string"}},"required":["recipient","body"]}}},
+    {"type":"function","function":{"name":"read_whatsapp_messages","description":"List and search inbound and outbound WhatsApp messages archived in local storage.","parameters":{"type":"object","properties":{"unread_only":{"type":"boolean"},"query":{"type":"string"},"limit":{"type":"integer"},"account_id":{"type":"string"},"peer_number":{"type":"string"}},"required":[]}}},
+    {"type":"function","function":{"name":"sync_whatsapp","description":"Fetch recent WhatsApp messages from connected WAHA or Evolution bridge account(s).","parameters":{"type":"object","properties":{"limit":{"type":"integer"},"account_id":{"type":"string"}},"required":[]}}},
+]
+
+ALL_TOOL_SCHEMAS = {t["function"]["name"]: t for t in (FILESYSTEM_TOOLS + DOC_TOOL_SCHEMAS + EMAIL_TOOL_SCHEMAS + WHATSAPP_TOOL_SCHEMAS)}
 
 
 
@@ -2366,6 +2465,10 @@ def _load_agent(agent_dir: Path) -> dict | None:
         "install_compose": manifest.get("install_compose", ""),
 
         "endpoint": manifest.get("endpoint", ""),
+
+        "external_endpoint": manifest.get("external_endpoint", ""),
+
+        "external_model": manifest.get("external_model", ""),
 
         "system_prompt": system_prompt.strip(),
 
@@ -2874,7 +2977,18 @@ def _call_external_agent_runtime(
         api_key = (os.environ.get("GAIA_API_KEY", GAIA_API_KEY) or _load_box_settings().get("gaia_api_key") or "").strip()
         model_name = (os.environ.get("GAIA_AGENT_MODEL", GAIA_AGENT_MODEL) or "gaia").strip()
     else:
-        return None
+        custom_agent = AGENTS.get(agent_id) or AGENTS.get(aid) or {}
+        raw_url = str(custom_agent.get("external_endpoint") or "").strip()
+        if not raw_url:
+            return None
+        model_name = str(custom_agent.get("external_model") or aid).strip() or aid
+        api_key = ""
+        try:
+            from core.apps.secrets_store import get_app_secrets_decrypted
+
+            api_key = get_app_secrets_decrypted(f"agent:{aid}").get("EXTERNAL_API_KEY", "")
+        except Exception:
+            pass
 
     target_url = _normalize_chat_completions_url(raw_url)
     if not target_url:
@@ -6736,7 +6850,11 @@ def agent_chat(agent_id: str, req: ChatRequest, write_access: bool, progress=Non
 
             if not content:
 
-                model_target = req.model if (req.model and req.model not in {"local", "none"}) else CHAT_MODEL_NAME
+                default_chat_model = os.environ.get("CHAT_MODEL_NAME", CHAT_MODEL_NAME) or CHAT_MODEL_NAME
+
+                _router_aliases = {"local", "none", "auto", "smart", "user.my-local-agent-router", LOCAL_ROUTER_MODEL}
+
+                model_target = req.model if (req.model and req.model not in _router_aliases) else default_chat_model
 
                 content = llm_complete(system_prompt, messages, max_tokens=max_tokens,
 
@@ -6780,8 +6898,13 @@ def agent_chat(agent_id: str, req: ChatRequest, write_access: bool, progress=Non
 
     now_local = datetime.now().astimezone()
 
+    _default_chat_model = os.environ.get("CHAT_MODEL_NAME", CHAT_MODEL_NAME) or CHAT_MODEL_NAME
+    _router_aliases = {"local", "none", "auto", "smart", "user.my-local-agent-router", LOCAL_ROUTER_MODEL}
+    resolved_non_code_model = (
+        req.model if (req.model and req.model not in _router_aliases) else _default_chat_model
+    )
     model_reported = model_reported_override or (
-        (req.model or QWEN_CODER_MODEL) if req.mode == "code" else CHAT_MODEL_NAME
+        (req.model or QWEN_CODER_MODEL) if req.mode == "code" else resolved_non_code_model
     )
 
     return {"mode": "chat", "provider": provider_used, "agent": agent["id"], "agent_name": agent["name"],
@@ -8893,7 +9016,7 @@ _DEFAULT_FILE_MANAGER_HTML = """<!DOCTYPE html>
 
     </div>
 
-  <script src="/js/files.js?v=2.6.11"></script>
+  <script src="/js/files.js?v=2.9.1-idempotent"></script>
 
   <script>
 
@@ -9001,6 +9124,12 @@ _DEFAULT_FILE_MANAGER_HTML = """<!DOCTYPE html>
 
     let currentPath = INITIAL_PATH || ".";
 
+    let currentBreadcrumbs = [];
+
+    let currentParent = null;
+
+    let currentWritable = true;
+
     let renameTarget = null;
 
     let selectedPaths = new Set();
@@ -9016,6 +9145,10 @@ _DEFAULT_FILE_MANAGER_HTML = """<!DOCTYPE html>
     let destinationTargets = []; // array of paths to move/copy
 
     let destinationBrowsePath = ".";
+
+    let destinationParentPath = null;
+
+    let destinationWritable = true;
 
 
 
@@ -9052,6 +9185,8 @@ _DEFAULT_FILE_MANAGER_HTML = """<!DOCTYPE html>
     const destinationList = document.getElementById("destination-list");
 
     const destinationUpBtn = document.getElementById("destination-up-btn");
+
+    const destinationSelectBtn = document.getElementById("destination-select-btn");
 
 
 
@@ -9275,55 +9410,90 @@ _DEFAULT_FILE_MANAGER_HTML = """<!DOCTYPE html>
 
     /* Breadcrumbs */
 
+    function updateWriteActionButtons() {
+
+      const newFolderBtn = document.getElementById("new-folder-btn");
+
+      const uploadBtn = document.getElementById("upload-btn");
+
+      if (newFolderBtn) {
+
+        newFolderBtn.disabled = !currentWritable;
+
+        newFolderBtn.title = currentWritable ? "Create folder" : "Read-only under File Manager Security & Access Policy";
+
+        newFolderBtn.style.opacity = currentWritable ? "" : "0.5";
+
+      }
+
+      if (uploadBtn) {
+
+        uploadBtn.disabled = !currentWritable;
+
+        uploadBtn.title = currentWritable ? "Upload files" : "Read-only under File Manager Security & Access Policy";
+
+        uploadBtn.style.opacity = currentWritable ? "" : "0.5";
+
+      }
+
+    }
+
     function renderBreadcrumbs() {
 
       breadcrumbsEl.innerHTML = "";
 
-      const parts = currentPath === "." ? [] : currentPath.split("/").filter(Boolean);
+      const crumbs = (Array.isArray(currentBreadcrumbs) && currentBreadcrumbs.length > 0)
+        ? currentBreadcrumbs
+        : (() => {
+            const parts = currentPath === "." ? [] : currentPath.split("/").filter(Boolean);
+            const fallback = [{ label: "Storage", path: "." }];
+            let acc = "";
+            parts.forEach((p) => {
+              acc = acc ? acc + "/" + p : p;
+              fallback.push({ label: p, path: acc });
+            });
+            return fallback;
+          })();
 
-      const rootCrumb = document.createElement("button");
+      crumbs.forEach((entry, index) => {
 
-      rootCrumb.className = "crumb" + (parts.length === 0 ? " active" : "");
+        if (index > 0) {
 
-      rootCrumb.textContent = "Storage";
+          const sep = document.createElement("span");
 
-      rootCrumb.onclick = () => loadPath(".");
+          sep.textContent = "/";
 
-      breadcrumbsEl.appendChild(rootCrumb);
+          breadcrumbsEl.appendChild(sep);
 
-
-
-      let accumulated = "";
-
-      parts.forEach((part, index) => {
-
-        const sep = document.createElement("span");
-
-        sep.textContent = "/";
-
-        breadcrumbsEl.appendChild(sep);
-
-
-
-        accumulated = accumulated ? accumulated + "/" + part : part;
-
-        const thisPath = accumulated;
+        }
 
         const crumb = document.createElement("button");
 
-        crumb.className = "crumb" + (index === parts.length - 1 ? " active" : "");
+        crumb.className = "crumb" + (index === crumbs.length - 1 ? " active" : "");
 
-        crumb.textContent = part;
+        crumb.textContent = entry.label;
 
-        if (index !== parts.length - 1) {
+        if (index !== crumbs.length - 1) {
 
-          crumb.onclick = () => loadPath(thisPath);
+          crumb.onclick = () => loadPath(entry.path);
 
         }
 
         breadcrumbsEl.appendChild(crumb);
 
       });
+
+      if (!currentWritable) {
+
+        const badge = document.createElement("span");
+
+        badge.textContent = "Read-Only";
+
+        badge.style.cssText = "margin-left:8px;padding:2px 7px;border-radius:999px;font-size:11px;font-weight:600;background:#fef3c7;color:#92400e;";
+
+        breadcrumbsEl.appendChild(badge);
+
+      }
 
     }
 
@@ -9359,7 +9529,15 @@ _DEFAULT_FILE_MANAGER_HTML = """<!DOCTYPE html>
 
         currentPath = data.path || path;
 
+        currentBreadcrumbs = Array.isArray(data.breadcrumbs) ? data.breadcrumbs : [];
+
+        currentParent = (data.parent !== undefined ? data.parent : null);
+
+        currentWritable = (data.writable !== false);
+
         currentItems = data.items || [];
+
+        updateWriteActionButtons();
 
         renderBreadcrumbs();
 
@@ -9367,7 +9545,7 @@ _DEFAULT_FILE_MANAGER_HTML = """<!DOCTYPE html>
 
 
 
-        const url = currentPath === "." ? "/browse" : "/browse/" + currentPath;
+        const url = currentPath === "." ? "/browse" : "/browse/" + currentPath.replace(/^\\/+/, "");
 
         if (window.location.pathname !== url) {
 
@@ -9469,13 +9647,17 @@ _DEFAULT_FILE_MANAGER_HTML = """<!DOCTYPE html>
 
         nameCell.className = "name-cell";
 
+        const roBadge = item.writable === false
+          ? ' <span style="margin-left:6px;padding:1px 5px;border-radius:4px;font-size:10px;font-weight:600;background:#f1f5f9;color:#64748b;">RO</span>'
+          : '';
+
         nameCell.innerHTML = `
 
           ${getFileIconHtml(item)}
 
           <div class="entry-text-wrap">
 
-            <span class="entry-name">${escapeHtml(item.name)}</span>
+            <span class="entry-name">${escapeHtml(item.name)}${roBadge}</span>
 
             <span class="entry-meta-mobile">${escapeHtml(subText)}</span>
 
@@ -9491,7 +9673,7 @@ _DEFAULT_FILE_MANAGER_HTML = """<!DOCTYPE html>
 
         } else {
 
-          nameCell.onclick = () => window.open("/api/stream/" + encodeURIComponent(item.path), "_blank");
+          nameCell.onclick = () => window.open("/api/files/stream?path=" + encodeURIComponent(item.path), "_blank");
 
         }
 
@@ -9561,7 +9743,10 @@ _DEFAULT_FILE_MANAGER_HTML = """<!DOCTYPE html>
 
       select.className = "row-action-select";
 
-      select.innerHTML = `
+      const isWritable = item.writable !== false;
+
+      select.innerHTML = isWritable
+        ? `
 
         <option value="" disabled selected>Actions...</option>
 
@@ -9574,6 +9759,15 @@ _DEFAULT_FILE_MANAGER_HTML = """<!DOCTYPE html>
         <option value="rename">Rename</option>
 
         <option value="delete">Move to Trash</option>
+
+      `
+        : `
+
+        <option value="" disabled selected>Actions...</option>
+
+        <option value="download">Download</option>
+
+        <option value="copy">Copy to...</option>
 
       `;
 
@@ -9771,7 +9965,7 @@ _DEFAULT_FILE_MANAGER_HTML = """<!DOCTYPE html>
 
         `;
 
-        nameCell.onclick = () => window.open("/api/stream/" + encodeURIComponent(item.path), "_blank");
+        nameCell.onclick = () => window.open("/api/files/stream?path=" + encodeURIComponent(item.path), "_blank");
 
         nameTd.appendChild(nameCell);
 
@@ -10373,9 +10567,11 @@ _DEFAULT_FILE_MANAGER_HTML = """<!DOCTYPE html>
 
       destinationBrowsePath = path;
 
-      destinationCurrentPath.textContent = path === "." ? "/ (Storage root)" : "/" + path;
+      destinationCurrentPath.textContent = path === "." ? "/ (Allowed Root)" : path;
 
       destinationUpBtn.disabled = (path === ".");
+
+      if (destinationSelectBtn) destinationSelectBtn.disabled = true;
 
       destinationList.innerHTML = '<div class="destination-empty">Loading folders…</div>';
 
@@ -10394,6 +10590,24 @@ _DEFAULT_FILE_MANAGER_HTML = """<!DOCTYPE html>
         }
 
         const data = await resp.json();
+
+        destinationBrowsePath = data.path || path;
+
+        destinationParentPath = (data.parent !== undefined ? data.parent : null);
+
+        destinationWritable = (data.writable !== false);
+
+        destinationCurrentPath.textContent = destinationBrowsePath === "." ? "/ (Allowed Root)" : destinationBrowsePath;
+
+        destinationUpBtn.disabled = (destinationParentPath === null);
+
+        if (destinationSelectBtn) {
+
+          destinationSelectBtn.disabled = !destinationWritable;
+
+          destinationSelectBtn.title = destinationWritable ? "" : "This folder is read-only";
+
+        }
 
         const subfolders = (data.items || []).filter(item => item.kind === "folder");
 
@@ -10447,15 +10661,9 @@ _DEFAULT_FILE_MANAGER_HTML = """<!DOCTYPE html>
 
     function navigateDestinationUp() {
 
-      if (destinationBrowsePath === ".") return;
+      if (destinationParentPath === null) return;
 
-      const parts = destinationBrowsePath.split("/").filter(Boolean);
-
-      parts.pop();
-
-      const parentPath = parts.length === 0 ? "." : parts.join("/");
-
-      loadDestinationFolder(parentPath);
+      loadDestinationFolder(destinationParentPath);
 
     }
 
@@ -10763,21 +10971,15 @@ def _get_file_manager_template() -> str:
 
 def _render_file_manager_html(path="."):
 
-    try:
+    from core.apps.files_policy import resolve_browse_path
 
-        base_path = _safe_data_path(path)
-
-    except ValueError:
-
+    norm_path, status_code = resolve_browse_path(path or ".")
+    if status_code == 403:
         return "<h1>Invalid storage path</h1>", 403
-
-    if not base_path.is_dir():
-
+    if status_code == 404:
         return "<h1>Folder not found</h1>", 404
 
-
-
-    initial_path = json.dumps(_rel(base_path), ensure_ascii=False).replace("</", "<\\/")
+    initial_path = json.dumps(norm_path, ensure_ascii=False).replace("</", "<\\/")
 
     template = _get_file_manager_template()
 
@@ -18874,7 +19076,30 @@ from core.apps.manager import app_manager
 
 app_manager.mount_installed_apps(app)
 
+try:
+    from core.apps.ai_bridge import ai_bridge_router
+    from core.apps.proxy import create_container_proxy_router
+    from core.apps.storage_api import app_storage_router
+
+    app.include_router(ai_bridge_router)
+    app.include_router(app_storage_router)
+    app.include_router(create_container_proxy_router())
+except Exception as _bridge_exc:
+    logging.getLogger(__name__).warning(f"Could not mount AI bridge / container proxy routers: {_bridge_exc}")
+
 app.include_router(workflows_router)
+
+if (
+    "pytest" not in sys.modules
+    and not os.environ.get("PYTEST_CURRENT_TEST")
+    and os.environ.get("PERFIENT_DISABLE_WORKFLOW_SCHEDULER", "0") != "1"
+):
+    try:
+        from workflows.engine import workflow_engine as _wf_engine
+
+        _wf_engine.start_scheduler()
+    except Exception as _wf_sched_exc:
+        logging.getLogger(__name__).warning("Could not start workflow scheduler: %s", _wf_sched_exc)
 
 app.include_router(dashboard_router)
 
@@ -18911,6 +19136,14 @@ _has_host_appliance_mounts = (
 )
 
 if ENABLE_APPLIANCE_WATCHDOGS and _has_host_appliance_mounts:
+
+    # Start idle scale-to-zero reaper for containerized apps
+    try:
+        from core.apps.container_runner import container_app_runner
+
+        container_app_runner.start_idle_reaper()
+    except Exception as exc:
+        logging.getLogger(__name__).warning(f"Could not start app idle reaper: {exc}")
 
     # Start background network watchdog for cable-free wireless hotspot onboarding
 

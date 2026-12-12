@@ -557,7 +557,10 @@ class TestExtensionsAndDataLayout(unittest.TestCase):
         self.assertFalse((REPO_ROOT / "deployment" / "docker" / "code-runner.Dockerfile").exists())
         self.assertFalse((REPO_ROOT / "deployment" / "docker" / "app-installer.Dockerfile").exists())
         docs_files = {p.name for p in (REPO_ROOT / "docs").iterdir() if p.is_file()}
-        self.assertEqual(docs_files, {"CREATE_APP_KNOWLEDGE_BASE.md", "WORKFLOW_SPEC.md"})
+        self.assertEqual(
+            docs_files,
+            {"CREATE_APP_KNOWLEDGE_BASE.md", "PERFIENT_PLATFORM_API.md", "WORKFLOW_SPEC.md"},
+        )
 
         # 4. Sanitized tunnel template, nginx config, backend routers, and frontend (no hardcoded secrets/IPs/box hostnames)
         frpc_text = (REPO_ROOT / "deployment" / "tunnel" / "frpc.toml").read_text(encoding="utf-8")
@@ -2282,6 +2285,117 @@ class TestExtensionsAndDataLayout(unittest.TestCase):
             res_plug = self.client.get("/api/agents")
         self.assertEqual(res_plug.status_code, 200, msg=res_plug.text)
         self.assertGreaterEqual(len(res_plug.json()["agents"]), 1)
+
+    def test_open_standards_skill_plugin_agent_importers_and_streamlined_modals(self):
+        """Phase 4: Open-standard SKILL.md, MCP/OpenAPI, AGENT.md importers and simplified Create Hub modals."""
+        import json as _json
+        import zipfile
+        from core.apps import security_gateway
+        from core.apps.secrets_store import delete_app_secrets, get_app_secrets_decrypted
+        from core.watchdog.service import watchdog_service
+
+        # 1. Verify UI removed Step 1 & Step 2 from Create App window and updated Agent/Skill/Plugin modes
+        hub_js = (REPO_ROOT / "frontend" / "js" / "hub.js").read_text(encoding="utf-8")
+        index_html = (REPO_ROOT / "frontend" / "index.html").read_text(encoding="utf-8")
+        self.assertNotIn("1. Agent Attachments &amp; Prompt", hub_js)
+        self.assertNotIn("2. Universal Packaging (Standard OS Tools)", hub_js)
+        self.assertIn("open-import-from-create-app", hub_js)
+        self.assertIn("Connect MCP Server or OpenAPI Spec", hub_js)
+        self.assertIn("Import Standard SKILL.md", hub_js)
+        self.assertIn("Import AGENT.md or Connect External Agent", hub_js)
+        self.assertNotIn("app-import-repo-url", index_html)
+        self.assertNotIn("handleAppPackageDialogRepoInspect", hub_js)
+        self.assertIn("app-policy-ai-bridge", index_html)
+        self.assertIn("app-policy-secrets-list", index_html)
+
+        # 2. Exercise open-standard importers against isolated temp directories
+        tmp_dir = Path(tempfile.mkdtemp(prefix="perfient_open_std_"))
+        orig_dirs = {
+            "AGENTS_DIR": server.AGENTS_DIR,
+            "SKILLS_DIR": server.SKILLS_DIR,
+            "PLUGIN_MANIFEST_DIR": server.PLUGIN_MANIFEST_DIR,
+        }
+        try:
+            agents_dir = tmp_dir / "agents"
+            skills_dir = tmp_dir / "skills"
+            plugins_dir = tmp_dir / "plugins"
+            for d in (agents_dir, skills_dir, plugins_dir):
+                d.mkdir(parents=True, exist_ok=True)
+            (agents_dir / "general").mkdir(parents=True, exist_ok=True)
+            server._write_manifest(agents_dir / "general" / "agent.yaml", {"id": "general", "name": "Perfient Assistant", "tools": ["read_storage"], "skills": []})
+
+            server.AGENTS_DIR = agents_dir
+            server.SKILLS_DIR = skills_dir
+            server.PLUGIN_MANIFEST_DIR = plugins_dir
+            server.AGENTS = server.load_agents()
+
+            # A. Import SKILL.md via zip package (with bundled script dir)
+            skill_zip = tmp_dir / "code-audit.zip"
+            with zipfile.ZipFile(skill_zip, "w") as zf:
+                zf.writestr("code-audit/SKILL.md", "---\nname: code-audit\ndescription: Audit source code cleanly\n---\nReview functions line by line.\n")
+                zf.writestr("code-audit/scripts/check.py", "print('ok')\n")
+            with open(skill_zip, "rb") as fh:
+                sk_res = self.client.post(
+                    "/api/extensions/import/skill",
+                    data={"agent_id": "general"},
+                    files={"file": ("code-audit.zip", fh, "application/zip")},
+                )
+            self.assertEqual(sk_res.status_code, 200, msg=sk_res.text)
+            self.assertTrue((skills_dir / "code-audit.md").is_file())
+            self.assertTrue((skills_dir / "code-audit" / "scripts" / "check.py").is_file())
+
+            # B. Import MCP via mcp.json + OpenAPI via JSON
+            mcp_res = self.client.post(
+                "/api/extensions/import/plugin",
+                json={"mcp_json": _json.dumps({"mcpServers": {"github-mcp": {"url": "https://api.githubcopilot.com/mcp/"}}})},
+            )
+            self.assertEqual(mcp_res.status_code, 200, msg=mcp_res.text)
+            self.assertEqual(mcp_res.json()["id"], "github-mcp")
+            self.assertTrue((plugins_dir / "github-mcp.yaml").is_file())
+
+            oapi_res = self.client.post(
+                "/api/extensions/import/plugin",
+                json={
+                    "openapi_spec": _json.dumps({
+                        "openapi": "3.0.0",
+                        "info": {"title": "Weather API"},
+                        "servers": [{"url": "https://api.weather.example.com"}],
+                        "paths": {"/forecast": {"get": {"operationId": "getForecast", "summary": "Fetch forecast"}}},
+                    })
+                },
+            )
+            self.assertEqual(oapi_res.status_code, 200, msg=oapi_res.text)
+            self.assertEqual(oapi_res.json()["id"], "weather-api")
+            self.assertTrue((plugins_dir / "weather-api.yaml").is_file())
+
+            # C. Import external agent with RBAC admin_only & encrypted API key
+            ag_res = self.client.post(
+                "/api/extensions/import/agent",
+                json={
+                    "raw_text": "---\nname: Finance Analyst\ndescription: External CFO bot\n---\nBe concise.\n",
+                    "external_endpoint": "https://agents.example.com/v1/chat/completions",
+                    "external_api_key": "ext-secret-token-999",
+                    "access_mode": "admin_only",
+                },
+            )
+            self.assertEqual(ag_res.status_code, 200, msg=ag_res.text)
+            self.assertEqual(ag_res.json()["id"], "finance-analyst")
+            self.assertEqual(get_app_secrets_decrypted("agent:finance-analyst").get("EXTERNAL_API_KEY"), "ext-secret-token-999")
+            with patch.object(security_gateway, "_has_registered_box_users", return_value=True), \
+                 patch.object(security_gateway, "is_admin_user", side_effect=lambda u: u == "owner"):
+                ok_user, code_user, _ = security_gateway.check_user_agent_access("regular", "finance-analyst")
+                self.assertFalse(ok_user)
+                self.assertEqual(code_user, 403)
+                ok_admin, _, _ = security_gateway.check_user_agent_access("owner", "finance-analyst")
+                self.assertTrue(ok_admin)
+        finally:
+            delete_app_secrets("agent:finance-analyst")
+            watchdog_service.identities._identities.pop("finance-analyst", None) if hasattr(watchdog_service.identities, "_identities") else None
+            server.AGENTS_DIR = orig_dirs["AGENTS_DIR"]
+            server.SKILLS_DIR = orig_dirs["SKILLS_DIR"]
+            server.PLUGIN_MANIFEST_DIR = orig_dirs["PLUGIN_MANIFEST_DIR"]
+            server.AGENTS = server.load_agents()
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":

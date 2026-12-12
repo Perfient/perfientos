@@ -71,6 +71,8 @@ services:
       # Allow App Hub runtime sandboxes when Docker socket is available.
       - /var/run/docker.sock:/var/run/docker.sock
     working_dir: /app
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     networks:
       - default
       - perfient-apps

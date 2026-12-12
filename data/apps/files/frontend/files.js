@@ -1,4 +1,10 @@
 // File Manager module & File Type Icon System
+(function () {
+    'use strict';
+
+    if (typeof window !== 'undefined' && window.FILE_TYPE_MAP && window.getFileIconHtml) {
+        return;
+    }
 
 const FILE_TYPE_MAP = {
     // Documents
@@ -213,3 +219,4 @@ if (typeof window !== 'undefined') {
     window.getFileManagerFrame = getFileManagerFrame;
     window.reloadFileManager = reloadFileManager;
 }
+})();

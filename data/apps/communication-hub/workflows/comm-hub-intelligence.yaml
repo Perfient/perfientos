@@ -1,0 +1,141 @@
+id: comm-hub-intelligence
+name: Communication Hub Digest & Knowledge Base
+description: Synchronizes all configured Email (IMAP) and WhatsApp accounts in Communication Hub, reads incoming mails and messages, generates an executive summary, extracts action items and reminders, and builds a searchable Knowledge Base.
+category: Communication
+enabled: true
+trigger_type: scheduled
+schedule: "0 8 * * *"
+event_trigger: ""
+output_destination:
+  type: storage
+  path: /data/Documents/Communication_Hub_KB
+  label: "Perfient Storage: /data/Documents/Communication_Hub_KB"
+  description: Saves executive digest, action items, reminders, and structured Knowledge Base articles and indexes them for private RAG search.
+initial_step: sync_email_accounts
+steps:
+  - id: sync_email_accounts
+    name: Sync All Email Accounts (IMAP)
+    type: tool
+    config:
+      tool: sync_inbox
+      limit: 30
+      account_id_arg: email_account_id
+      limit_arg: email_limit
+      continue_on_error: true
+    next_step: sync_whatsapp_accounts
+    retries: 1
+    timeout_seconds: 90
+
+  - id: sync_whatsapp_accounts
+    name: Sync All WhatsApp Accounts
+    type: tool
+    config:
+      tool: sync_whatsapp
+      limit: 30
+      account_id_arg: whatsapp_account_id
+      limit_arg: whatsapp_limit
+      continue_on_error: true
+    next_step: read_emails
+    retries: 1
+    timeout_seconds: 90
+
+  - id: read_emails
+    name: Read Synced Inbox Emails
+    type: tool
+    config:
+      tool: read_comm_hub_emails
+      include_body: true
+      limit: 30
+      max_body_chars: 2000
+      account_id_arg: email_account_id
+      unread_only_arg: unread_only
+      query_arg: query
+      limit_arg: email_limit
+      continue_on_error: true
+    next_step: read_whatsapp_messages
+    retries: 0
+    timeout_seconds: 60
+
+  - id: read_whatsapp_messages
+    name: Read Synced WhatsApp Messages
+    type: tool
+    config:
+      tool: read_whatsapp_messages
+      limit: 50
+      account_id_arg: whatsapp_account_id
+      unread_only_arg: unread_only
+      query_arg: query
+      limit_arg: whatsapp_limit
+      continue_on_error: true
+    next_step: analyze_communications
+    retries: 0
+    timeout_seconds: 60
+
+  - id: analyze_communications
+    name: Summarize & Extract Actions, Reminders, and Knowledge
+    type: model
+    config:
+      task: chat
+      model: local
+      response_format: json
+      fallback_builder: comm_hub_digest
+      include_step_outputs:
+        - sync_email_accounts
+        - sync_whatsapp_accounts
+        - read_emails
+        - read_whatsapp_messages
+      system_prompt: >
+        You are the Communication Hub Intelligence Agent for PerfientOS.
+        Analyze the synchronized emails and WhatsApp messages across all accounts and return ONLY valid JSON with this exact structure:
+        {
+          "summary": "Concise executive summary across all email and WhatsApp accounts.",
+          "action_items": [
+            {
+              "title": "Actionable task description",
+              "owner": "Person or team responsible",
+              "priority": "low|medium|high|urgent",
+              "due_date": "YYYY-MM-DD or timeframe if mentioned, else empty string",
+              "source_channel": "email|whatsapp",
+              "source_ref": "Account and sender/subject or contact",
+              "details": "Supporting context"
+            }
+          ],
+          "reminders": [
+            {
+              "title": "Event, deadline, renewal, or follow-up reminder",
+              "remind_at": "Date/time or timeframe",
+              "source_channel": "email|whatsapp",
+              "source_ref": "Account and sender/subject or contact",
+              "notes": "Relevant reminder context"
+            }
+          ],
+          "knowledge_base": [
+            {
+              "title": "Reusable topic or entity knowledge article title",
+              "category": "Category name",
+              "tags": ["tag1", "tag2"],
+              "summary": "Structured knowledge summary",
+              "facts": ["Key fact 1", "Key fact 2"],
+              "source_channel": "email|whatsapp",
+              "source_ref": "Account and sender/subject or contact"
+            }
+          ]
+        }
+      prompt: >
+        Review the synced emails and WhatsApp messages below. Produce an executive summary, extract concrete action items and time-sensitive reminders, and synthesize durable Knowledge Base articles in valid JSON.
+    next_step: build_knowledge_base
+    retries: 1
+    timeout_seconds: 180
+
+  - id: build_knowledge_base
+    name: Persist & Index Digest, Reminders & Knowledge Base
+    type: tool
+    config:
+      tool: comm_hub_build_knowledge_base
+      source_step: analyze_communications
+      email_step: read_emails
+      whatsapp_step: read_whatsapp_messages
+      destination_path: Documents/Communication_Hub_KB
+    next_step: null
+    retries: 0
+    timeout_seconds: 60

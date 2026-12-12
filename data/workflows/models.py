@@ -13,6 +13,7 @@ class StepType(str, Enum):
     CONDITION = "condition"
     APPROVAL = "approval"
     WEBHOOK = "webhook"
+    PYTHON = "python"
 
 
 class ExecutionStatus(str, Enum):
@@ -44,6 +45,7 @@ class WorkflowDefinition(BaseModel):
     trigger_type: str = "manual"  # manual | scheduled | event
     schedule: str = ""  # cron expression or human string e.g. "0 9 * * *"
     event_trigger: str = ""  # e.g. file_uploaded | document_scanned | ticket_created
+    default_inputs: dict[str, Any] = Field(default_factory=dict)
     output_destination: dict[str, Any] = Field(default_factory=dict)
     steps: list[WorkflowStep] = Field(default_factory=list)
     initial_step: str | None = None
@@ -70,3 +72,4 @@ class WorkflowExecutionRecord(BaseModel):
     completed_at: float | None = None
     error: str | None = None
     requires_approval_step: str | None = None
+    chat_id: str | None = None

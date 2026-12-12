@@ -13,10 +13,12 @@
         <div class="brand-icon">📬</div>
         <div>
           <h1>Communication Hub</h1>
-          <p>Two-Way On-Premise Email Gateway (aiosmtplib, Postfix & IMAP)</p>
+          <p>Multi-Account Email (SMTP/IMAP) &amp; Private Two-Way WhatsApp Gateway</p>
         </div>
       </div>
-      <div style="display: flex; gap: 8px;">
+      <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+        <button id="btn-header-add-email" class="btn btn-primary">+ Add Email Account</button>
+        <button id="btn-header-add-wa" class="btn btn-success">+ Connect WhatsApp</button>
         <button id="btn-guide" class="btn btn-secondary">📋 Provider Setup Guide</button>
         <button id="btn-refresh" class="btn btn-secondary">🔄 Refresh</button>
       </div>
@@ -25,23 +27,29 @@
     <!-- Top Navigation Tabs -->
     <nav class="hub-tabs">
       <button class="tab-btn active" data-tab="pane-inbox">
-        📥 Inbox (<span id="inbox-unread-count">0</span>)
+        📥 Email Inbox (<span id="inbox-unread-count">0</span>)
+      </button>
+      <button class="tab-btn" data-tab="pane-whatsapp">
+        💬 WhatsApp (<span id="wa-unread-count">0</span>)
       </button>
       <button class="tab-btn" data-tab="pane-outbox">
-        📤 Outbox & Approvals (<span id="outbox-pending-count">0</span>)
+        📤 Outbox &amp; Approvals (<span id="outbox-pending-count">0</span>)
       </button>
       <button class="tab-btn" data-tab="pane-settings">
-        ⚙️ Settings & Credentials
+        ⚙️ Accounts &amp; Settings
       </button>
     </nav>
 
     <!-- ===================================================================== -->
-    <!-- TAB 1: INBOX (READ EMAILS)                                            -->
+    <!-- TAB 1: MULTI-ACCOUNT EMAIL INBOX                                      -->
     <!-- ===================================================================== -->
     <div id="pane-inbox" class="tab-pane active">
       <div class="card">
         <div class="inbox-toolbar">
-          <div style="display: flex; gap: 10px; align-items: center; flex: 1; max-width: 500px;">
+          <div class="toolbar-filters">
+            <select id="inbox-account-filter" class="form-control">
+              <option value="all">All Email Accounts</option>
+            </select>
             <input type="text" id="inbox-search" class="form-control" placeholder="Search sender, subject, or text...">
             <label style="font-size: 13px; display: flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer;">
               <input type="checkbox" id="inbox-unread-only"> Unread only
@@ -49,6 +57,7 @@
           </div>
           <div style="display: flex; align-items: center; gap: 10px;">
             <span id="sync-status" style="font-size: 12px; color: var(--text-muted);"></span>
+            <button id="btn-inbox-add-email" class="btn btn-secondary">+ Add Email</button>
             <button id="btn-sync-inbox" class="btn btn-primary">
               📥 Sync Inbox (IMAP)
             </button>
@@ -62,16 +71,95 @@
     </div>
 
     <!-- ===================================================================== -->
-    <!-- TAB 2: OUTBOX & APPROVALS                                             -->
+    <!-- TAB 2: WHATSAPP MESSAGING & QR BRIDGE                                 -->
+    <!-- ===================================================================== -->
+    <div id="pane-whatsapp" class="tab-pane">
+      <div class="grid-layout">
+        <div>
+          <!-- WhatsApp Stream -->
+          <section class="card">
+            <div class="inbox-toolbar">
+              <div class="toolbar-filters">
+                <select id="wa-account-filter" class="form-control">
+                  <option value="all">All WhatsApp Accounts</option>
+                </select>
+                <span id="wa-conn-badge" class="badge badge-info">Not Configured</span>
+                <input type="text" id="wa-search" class="form-control" placeholder="Search contact or message...">
+                <label style="font-size: 13px; display: flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer;">
+                  <input type="checkbox" id="wa-unread-only"> Unread only
+                </label>
+              </div>
+              <div style="display: flex; align-items: center; gap: 8px;">
+                <button id="btn-wa-tab-connect" class="btn btn-success">+ Connect WhatsApp</button>
+                <button id="btn-wa-qr-open" class="btn btn-secondary">📱 Pair QR</button>
+                <button id="btn-wa-sync" class="btn btn-primary">🔄 Sync WhatsApp</button>
+              </div>
+            </div>
+            <div id="wa-sync-status" style="font-size: 12px; color: var(--text-muted); margin-bottom: 12px;"></div>
+
+            <!-- WhatsApp Approvals -->
+            <div id="wa-queue-section" style="margin-bottom: 18px; display: none;">
+              <div class="card-title" style="margin-bottom: 10px;">
+                <span>Pending WhatsApp Approvals</span>
+                <span id="wa-queue-count" class="badge badge-warning">0 Pending</span>
+              </div>
+              <div id="wa-queue-container"></div>
+            </div>
+
+            <div id="wa-messages-container">
+              <div class="empty-state">No WhatsApp messages yet. Connect an account in Accounts &amp; Settings or send a message.</div>
+            </div>
+          </section>
+        </div>
+
+        <!-- Quick Send WhatsApp + Webhook Info -->
+        <div>
+          <section class="card">
+            <div class="card-title">
+              <span>💬 Send WhatsApp Message</span>
+            </div>
+            <form id="wa-compose-form">
+              <div class="form-group">
+                <label>From WhatsApp Account</label>
+                <select id="wa-cmp-account" class="form-control"></select>
+              </div>
+              <div class="form-group">
+                <label>Recipient Phone Number (E.164 digits, e.g. +14155551234)</label>
+                <input type="text" id="wa-cmp-recipient" class="form-control" placeholder="+14155551234" required>
+              </div>
+              <div class="form-group">
+                <label>Message</label>
+                <textarea id="wa-cmp-body" class="form-control" rows="5" placeholder="Type WhatsApp message..." required></textarea>
+              </div>
+              <button type="submit" class="btn btn-primary" style="width: 100%;">Dispatch WhatsApp</button>
+            </form>
+            <div id="wa-compose-status" style="margin-top: 10px; font-size: 12px;"></div>
+          </section>
+
+          <section class="card">
+            <div class="card-title">
+              <span>🔗 Inbound Webhook Endpoint</span>
+            </div>
+            <div class="webhook-box">
+              Configure WAHA, Evolution API, or Meta Business Cloud API to POST inbound events to:
+              <code id="wa-webhook-url">/api/communication-hub/whatsapp/webhook</code>
+              <button type="button" id="btn-copy-webhook" class="btn btn-secondary btn-sm" style="margin-top: 10px;">Copy Webhook URL</button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- TAB 3: OUTBOX & APPROVALS                                             -->
     <!-- ===================================================================== -->
     <div id="pane-outbox" class="tab-pane">
       <div class="grid-layout">
-        <!-- Main Column: Approvals and History -->
         <div>
           <!-- Human Approval Queue -->
           <section class="card">
             <div class="card-title">
-              <span>Human-in-the-Loop Approval Queue</span>
+              <span>Email Human-in-the-Loop Approval Queue</span>
               <span id="queue-count" class="badge badge-warning">0 Pending</span>
             </div>
             <div id="queue-container">
@@ -82,11 +170,15 @@
           <!-- Message History / Audit Log -->
           <section class="card">
             <div class="card-title">
-              <span>Outbound Transmission Log</span>
+              <span>Outbound Email Transmission Log</span>
+              <select id="outbox-account-filter" class="form-control" style="width: auto; min-width: 190px;">
+                <option value="all">All Accounts</option>
+              </select>
             </div>
             <table class="table">
               <thead>
                 <tr>
+                  <th>Account</th>
                   <th>Recipient</th>
                   <th>Subject</th>
                   <th>Agent</th>
@@ -95,7 +187,7 @@
                 </tr>
               </thead>
               <tbody id="messages-tbody">
-                <tr><td colspan="5" class="empty-state">Loading history...</td></tr>
+                <tr><td colspan="6" class="empty-state">Loading history...</td></tr>
               </tbody>
             </table>
           </section>
@@ -108,6 +200,10 @@
               <span>Quick Dispatch / Send Email</span>
             </div>
             <form id="compose-form">
+              <div class="form-group">
+                <label>From Account</label>
+                <select id="cmp-account" class="form-control"></select>
+              </div>
               <div class="form-group">
                 <label>Recipient Email</label>
                 <input type="email" id="cmp-recipient" class="form-control" placeholder="user@example.com" required>
@@ -129,95 +225,226 @@
     </div>
 
     <!-- ===================================================================== -->
-    <!-- TAB 3: SETTINGS & CREDENTIALS                                         -->
+    <!-- TAB 4: ACCOUNTS & SETTINGS (MULTIPLE EMAIL + WHATSAPP)                -->
     <!-- ===================================================================== -->
     <div id="pane-settings" class="tab-pane">
-      <form id="settings-form">
-        <div class="grid-layout">
-          <!-- Outbound SMTP Settings -->
-          <section class="card">
-            <div class="card-title">
-              <span>📤 Outbound SMTP (Sending)</span>
-            </div>
-            <div class="form-group">
-              <label>SMTP Hostname (e.g. smtp.gmail.com, localhost)</label>
-              <input type="text" id="cfg-hostname" class="form-control" required>
-            </div>
-            <div class="form-group">
-              <label>SMTP Port (587 for STARTTLS, 465 for SSL, 25 for Postfix)</label>
-              <input type="number" id="cfg-port" class="form-control" required>
-            </div>
-            <div class="form-group">
-              <label>Default Sender Address</label>
-              <input type="email" id="cfg-sender" class="form-control" required>
-            </div>
-            <div class="form-group">
-              <label>SMTP Username (optional for local Postfix)</label>
-              <input type="text" id="cfg-username" class="form-control" placeholder="user@gmail.com">
-            </div>
-            <div class="form-group">
-              <label>SMTP Password / App Password</label>
-              <input type="password" id="cfg-password" class="form-control" placeholder="Enter password or 16-char token">
-            </div>
-            <div class="form-group">
-              <label>Internal Domain (Auto-Approved without queue)</label>
-              <input type="text" id="cfg-internal-domain" class="form-control" placeholder="perfient.local">
-            </div>
-            <div class="checkbox-group">
-              <input type="checkbox" id="cfg-approval">
-              <label for="cfg-approval">Hold external emails for human verification</label>
-            </div>
-            <div class="checkbox-group">
-              <input type="checkbox" id="cfg-starttls">
-              <label for="cfg-starttls">Enable STARTTLS (Port 587)</label>
-            </div>
-            <div class="checkbox-group">
-              <input type="checkbox" id="cfg-tls">
-              <label for="cfg-tls">Enable Direct SSL/TLS (Port 465)</label>
-            </div>
-            <div style="margin-top: 18px;">
-              <button type="button" id="btn-test-smtp" class="btn btn-secondary" style="width: 100%;">Test Outbound SMTP</button>
-            </div>
-          </section>
-
-          <!-- Inbound IMAP Settings -->
-          <section class="card">
-            <div class="card-title">
-              <span>📥 Inbound IMAP (Reading)</span>
-            </div>
-            <div class="form-group">
-              <label>IMAP Hostname (e.g. imap.gmail.com, outlook.office365.com)</label>
-              <input type="text" id="cfg-imap-hostname" class="form-control" placeholder="Auto-detected from SMTP if blank">
-            </div>
-            <div class="form-group">
-              <label>IMAP Port (993 for SSL/TLS, 143 for plain)</label>
-              <input type="number" id="cfg-imap-port" class="form-control" value="993" required>
-            </div>
-            <div class="form-group">
-              <label>IMAP Folder</label>
-              <input type="text" id="cfg-imap-folder" class="form-control" value="INBOX" required>
-            </div>
-            <div class="form-group">
-              <label>IMAP Username (leave blank to reuse SMTP username)</label>
-              <input type="text" id="cfg-imap-username" class="form-control" placeholder="Same as SMTP username">
-            </div>
-            <div class="form-group">
-              <label>IMAP Password (leave blank to reuse SMTP password)</label>
-              <input type="password" id="cfg-imap-password" class="form-control" placeholder="Same as SMTP password">
-            </div>
-            <div class="checkbox-group">
-              <input type="checkbox" id="cfg-imap-ssl" checked>
-              <label for="cfg-imap-ssl">Enable IMAP SSL/TLS (Required on Port 993)</label>
-            </div>
-
-            <div style="margin-top: 24px; display: flex; flex-direction: column; gap: 8px;">
-              <button type="button" id="btn-test-imap" class="btn btn-secondary">Test Inbound IMAP</button>
-              <button type="submit" class="btn btn-primary" style="margin-top: 6px;">Save All Settings</button>
-            </div>
-            <div id="settings-status" style="margin-top: 10px; font-size: 12px;"></div>
-          </section>
+      <!-- Section A: Multiple Email Accounts -->
+      <section class="card">
+        <div class="card-title">
+          <span>📧 Email Accounts (Multiple SMTP + IMAP)</span>
+          <button type="button" id="btn-new-email-acct" class="btn btn-primary btn-sm">+ Add Email Account</button>
         </div>
-      </form>
+        <div id="email-accounts-list" class="account-grid">
+          <div class="empty-state">Loading email accounts...</div>
+        </div>
+        <div id="email-acct-action-status" style="font-size: 12px; margin-bottom: 10px;"></div>
+
+        <!-- Email Account Editor Panel -->
+        <div id="email-account-editor" class="editor-panel" style="display: none;">
+          <div class="editor-panel-header">
+            <h3 id="email-editor-title" style="font-size: 15px;">Add Email Account</h3>
+            <button type="button" id="btn-cancel-email-acct" class="btn btn-secondary btn-sm">Cancel</button>
+          </div>
+          <form id="email-account-form">
+            <input type="hidden" id="ea-id" value="">
+            <div class="two-col-grid">
+              <div>
+                <div class="form-group">
+                  <label>Account Label (e.g. Work Gmail, Support Desk)</label>
+                  <input type="text" id="ea-label" class="form-control" placeholder="Work Email" required>
+                </div>
+                <div class="form-group">
+                  <label>Provider Preset</label>
+                  <select id="ea-provider" class="form-control">
+                    <option value="gmail">Google Workspace / Gmail</option>
+                    <option value="outlook">Microsoft 365 / Outlook</option>
+                    <option value="postfix">Local Postfix / Dovecot</option>
+                    <option value="custom" selected>Custom SMTP / IMAP</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label>Sender Email Address</label>
+                  <input type="email" id="ea-sender" class="form-control" placeholder="agent@perfient.local" required>
+                </div>
+                <div class="form-group">
+                  <label>SMTP Hostname</label>
+                  <input type="text" id="ea-hostname" class="form-control" value="localhost" required>
+                </div>
+                <div class="form-group">
+                  <label>SMTP Port (587 STARTTLS, 465 SSL, 25 Postfix)</label>
+                  <input type="number" id="ea-port" class="form-control" value="25" required>
+                </div>
+                <div class="form-group">
+                  <label>SMTP Username (optional for local relay)</label>
+                  <input type="text" id="ea-username" class="form-control" placeholder="user@example.com">
+                </div>
+                <div class="form-group">
+                  <label>SMTP Password / App Password</label>
+                  <input type="password" id="ea-password" class="form-control" placeholder="Leave blank or keep ******">
+                </div>
+                <div class="checkbox-group">
+                  <input type="checkbox" id="ea-starttls">
+                  <label for="ea-starttls">Enable STARTTLS (Port 587)</label>
+                </div>
+                <div class="checkbox-group">
+                  <input type="checkbox" id="ea-tls">
+                  <label for="ea-tls">Enable Direct SSL/TLS (Port 465)</label>
+                </div>
+              </div>
+
+              <div>
+                <div class="form-group">
+                  <label>IMAP Hostname (auto-detected if blank)</label>
+                  <input type="text" id="ea-imap-hostname" class="form-control" placeholder="imap.gmail.com">
+                </div>
+                <div class="form-group">
+                  <label>IMAP Port (993 SSL/TLS)</label>
+                  <input type="number" id="ea-imap-port" class="form-control" value="993" required>
+                </div>
+                <div class="form-group">
+                  <label>IMAP Folder</label>
+                  <input type="text" id="ea-imap-folder" class="form-control" value="INBOX" required>
+                </div>
+                <div class="form-group">
+                  <label>IMAP Username (optional override)</label>
+                  <input type="text" id="ea-imap-username" class="form-control" placeholder="Same as SMTP username">
+                </div>
+                <div class="form-group">
+                  <label>IMAP Password (optional override)</label>
+                  <input type="password" id="ea-imap-password" class="form-control" placeholder="Same as SMTP password">
+                </div>
+                <div class="form-group">
+                  <label>Internal Domain (Auto-Approved without queue)</label>
+                  <input type="text" id="ea-internal-domain" class="form-control" value="perfient.local">
+                </div>
+                <div class="checkbox-group">
+                  <input type="checkbox" id="ea-imap-ssl" checked>
+                  <label for="ea-imap-ssl">Enable IMAP SSL/TLS</label>
+                </div>
+                <div class="checkbox-group">
+                  <input type="checkbox" id="ea-approval" checked>
+                  <label for="ea-approval">Hold external emails for human verification</label>
+                </div>
+                <div class="checkbox-group">
+                  <input type="checkbox" id="ea-default">
+                  <label for="ea-default">Set as Default Account</label>
+                </div>
+                <div class="checkbox-group">
+                  <input type="checkbox" id="ea-enabled" checked>
+                  <label for="ea-enabled">Account Enabled</label>
+                </div>
+                <div style="margin-top: 18px; display: flex; gap: 10px;">
+                  <button type="submit" class="btn btn-primary">Save Email Account</button>
+                </div>
+              </div>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <!-- Section B: WhatsApp Accounts -->
+      <section class="card">
+        <div class="card-title">
+          <span>💬 WhatsApp Accounts (Local QR Bridges &amp; Meta Cloud API)</span>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <button type="button" id="btn-start-wa-bridge" class="btn btn-secondary btn-sm">🚀 Start Built-in WAHA Bridge</button>
+            <button type="button" id="btn-new-wa-acct" class="btn btn-primary btn-sm">+ Connect WhatsApp Account</button>
+          </div>
+        </div>
+        <div id="wa-accounts-list" class="account-grid">
+          <div class="empty-state">No WhatsApp accounts configured yet.</div>
+        </div>
+        <div id="wa-acct-action-status" style="font-size: 12px; margin-bottom: 10px;"></div>
+
+        <!-- WhatsApp Account Editor Panel -->
+        <div id="wa-account-editor" class="editor-panel" style="display: none;">
+          <div class="editor-panel-header">
+            <h3 id="wa-editor-title" style="font-size: 15px;">Connect WhatsApp Account</h3>
+            <button type="button" id="btn-cancel-wa-acct" class="btn btn-secondary btn-sm">Cancel</button>
+          </div>
+          <form id="wa-account-form">
+            <input type="hidden" id="waa-id" value="">
+            <div class="two-col-grid">
+              <div>
+                <div class="form-group">
+                  <label>Account Label (e.g. Support WhatsApp, Founder Phone)</label>
+                  <input type="text" id="waa-label" class="form-control" placeholder="Support WhatsApp" required>
+                </div>
+                <div class="form-group">
+                  <label>Connection Mode</label>
+                  <select id="waa-mode" class="form-control">
+                    <option value="waha">Private Local QR Bridge — WAHA (Recommended)</option>
+                    <option value="evolution">Private Local QR Bridge — Evolution API</option>
+                    <option value="meta_cloud">Meta WhatsApp Business Cloud API</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label>Phone Number (E.164 format, optional)</label>
+                  <input type="text" id="waa-phone" class="form-control" placeholder="+14155550100">
+                </div>
+                <div class="form-group">
+                  <label>Trusted Numbers (Comma-separated E.164 auto-approved contacts)</label>
+                  <input type="text" id="waa-trusted" class="form-control" placeholder="+14155550199, +491701234567">
+                </div>
+                <div class="checkbox-group">
+                  <input type="checkbox" id="waa-approval" checked>
+                  <label for="waa-approval">Require human approval before sending to untrusted numbers</label>
+                </div>
+                <div class="checkbox-group">
+                  <input type="checkbox" id="waa-default">
+                  <label for="waa-default">Set as Default WhatsApp Account</label>
+                </div>
+                <div class="checkbox-group">
+                  <input type="checkbox" id="waa-enabled" checked>
+                  <label for="waa-enabled">Account Enabled</label>
+                </div>
+              </div>
+
+              <div>
+                <!-- Bridge Settings (WAHA / Evolution) -->
+                <div id="waa-bridge-fields">
+                  <div class="form-group">
+                    <label>Bridge Base URL (Auto-provisions a dedicated local bridge container per WhatsApp account)</label>
+                    <input type="text" id="waa-base-url" class="form-control" value="http://perfient_whatsapp_bridge:3000">
+                  </div>
+                  <div class="form-group">
+                    <label>Session / Instance Name (Keep 'default' for built-in WAHA)</label>
+                    <input type="text" id="waa-session" class="form-control" value="default">
+                  </div>
+                  <div class="form-group">
+                    <label>Bridge API Key (Leave blank for built-in bridge — auto-managed)</label>
+                    <input type="password" id="waa-api-key" class="form-control" placeholder="Leave blank for built-in bridge (auto-managed)">
+                  </div>
+                </div>
+
+                <!-- Meta Cloud API Settings -->
+                <div id="waa-meta-fields" style="display: none;">
+                  <div class="form-group">
+                    <label>Meta Phone Number ID</label>
+                    <input type="text" id="waa-phone-id" class="form-control" placeholder="123456789012345">
+                  </div>
+                  <div class="form-group">
+                    <label>WhatsApp Business Account ID (WABA ID)</label>
+                    <input type="text" id="waa-waba-id" class="form-control" placeholder="Optional WABA ID">
+                  </div>
+                  <div class="form-group">
+                    <label>Permanent System User Access Token</label>
+                    <input type="password" id="waa-access-token" class="form-control" placeholder="Enter Graph API access token">
+                  </div>
+                  <div class="form-group">
+                    <label>Webhook Verify Token (auto-generated if blank)</label>
+                    <input type="text" id="waa-verify-token" class="form-control" placeholder="Webhook verify string">
+                  </div>
+                </div>
+
+                <div style="margin-top: 18px;">
+                  <button type="submit" class="btn btn-primary">Save WhatsApp Account</button>
+                </div>
+              </div>
+            </div>
+          </form>
+        </div>
+      </section>
     </div>
   </div>
 
@@ -230,6 +457,7 @@
       <button id="view-email-close" class="modal-close">&times;</button>
     </div>
     <div class="email-view-meta">
+      <div><strong>Account:</strong> <span id="view-email-account" class="channel-badge"></span></div>
       <div><strong>From:</strong> <span id="view-email-from"></span></div>
       <div><strong>To:</strong> <span id="view-email-to"></span></div>
       <div><strong>Date:</strong> <span id="view-email-date"></span></div>
@@ -245,17 +473,41 @@
   </dialog>
 
   <!-- ===================================================================== -->
+  <!-- MODAL: WHATSAPP QR PAIRING DIALOG                                     -->
+  <!-- ===================================================================== -->
+  <dialog id="wa-qr-dialog" class="qr-dialog">
+    <div class="modal-header">
+      <h2>📱 Pair WhatsApp via QR Code</h2>
+      <button id="wa-qr-close" class="modal-close">&times;</button>
+    </div>
+    <p style="font-size: 13px; color: var(--text-muted); margin-bottom: 14px;">
+      Open <strong>WhatsApp &rarr; Settings &rarr; Linked Devices &rarr; Link a Device</strong> on your phone and scan this QR code.
+    </p>
+    <div id="wa-qr-box" class="qr-box">
+      <span style="color: var(--text-muted); font-size: 13px;">Loading QR code...</span>
+    </div>
+    <div id="wa-qr-status" style="font-size: 12px; margin-top: 10px; color: var(--text-muted);"></div>
+    <div style="display: flex; justify-content: space-between; margin-top: 16px; gap: 8px; flex-wrap: wrap;">
+      <button id="btn-wa-qr-start-bridge" class="btn btn-secondary">🚀 Start Built-in Bridge</button>
+      <div style="display: flex; gap: 8px;">
+        <button id="btn-wa-qr-refresh" class="btn btn-secondary">🔄 Refresh QR</button>
+        <button id="btn-wa-qr-check" class="btn btn-primary">Check Connected</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ===================================================================== -->
   <!-- MODAL: PROVIDER SETUP GUIDE DIALOG                                    -->
   <!-- ===================================================================== -->
   <dialog id="guide-dialog" class="guide-dialog">
     <div class="modal-header">
-      <h2>📋 Email Gateway & Provider Setup Guide</h2>
+      <h2>📋 Email Gateway &amp; Provider Setup Guide</h2>
       <button id="guide-close-btn" class="modal-close">&times;</button>
     </div>
 
     <!-- Gmail Section -->
     <div class="guide-section">
-      <h3>📧 Google Workspace / Gmail Configuration (Send & Read)</h3>
+      <h3>📧 Google Workspace / Gmail Configuration (Send &amp; Read)</h3>
       <p>Google discontinued standard password logins. You <strong>must</strong> use a 16-character App Password:</p>
       <ol>
         <li>Go to <a href="https://myaccount.google.com/security" target="_blank" style="color: #38bdf8;">Google Account Security</a> and verify <strong>2-Step Verification</strong> is ON.</li>
@@ -266,7 +518,7 @@
             <li><strong>SMTP (Sending):</strong> Host: <span class="guide-code">smtp.gmail.com</span> | Port: <span class="guide-code">587</span> | STARTTLS: <strong>Checked</strong></li>
             <li><strong>IMAP (Reading):</strong> Host: <span class="guide-code">imap.gmail.com</span> | Port: <span class="guide-code">993</span> | SSL: <strong>Checked</strong></li>
             <li><strong>Username:</strong> Your full email address</li>
-            <li><strong>Password:</strong> Your 16-character App Password (reused for both SMTP & IMAP)</li>
+            <li><strong>Password:</strong> Your 16-character App Password (reused for both SMTP &amp; IMAP)</li>
           </ul>
         </li>
       </ol>
@@ -278,14 +530,14 @@
       <ul>
         <li><strong>SMTP (Sending):</strong> Host: <span class="guide-code">smtp.office365.com</span> | Port: <span class="guide-code">587</span> | STARTTLS: <strong>Checked</strong></li>
         <li><strong>IMAP (Reading):</strong> Host: <span class="guide-code">outlook.office365.com</span> | Port: <span class="guide-code">993</span> | SSL: <strong>Checked</strong></li>
-        <li><strong>Username & Sender:</strong> Your full Microsoft 365 email address</li>
+        <li><strong>Username &amp; Sender:</strong> Your full Microsoft 365 email address</li>
         <li><strong>Password:</strong> Your account or dedicated application password</li>
       </ul>
     </div>
 
     <!-- Local Postfix / Appliance Section -->
     <div class="guide-section">
-      <h3>🐧 Local Postfix & Dovecot (On-Premise / Docker Appliance)</h3>
+      <h3>🐧 Local Postfix &amp; Dovecot (On-Premise / Docker Appliance)</h3>
       <p>When running inside Docker containers, local host mail servers are reached via the host bridge:</p>
       <ul>
         <li><strong>SMTP:</strong> Host: <span class="guide-code">host.docker.internal</span> | Port: <span class="guide-code">25</span> | TLS: <strong>Unchecked</strong></li>
@@ -296,12 +548,34 @@
 
     <!-- Approval Policy Section -->
     <div class="guide-section">
-      <h3>🛡️ Human-in-the-Loop & Domain Policy</h3>
+      <h3>🛡️ Human-in-the-Loop &amp; Domain Policy</h3>
       <p>To prevent AI agents from leaking internal secrets or making unauthorized external commitments:</p>
       <ul>
         <li><strong>Internal Domain:</strong> Emails addressed to your <span class="guide-code">Internal Domain</span> (e.g. <span class="guide-code">@perfient.local</span>) are dispatched immediately.</li>
-        <li><strong>External Recipients:</strong> Held in the <strong>Approval Queue</strong>. An operator must click <strong>Approve & Send</strong> before transmission.</li>
+        <li><strong>External Recipients:</strong> Held in the <strong>Approval Queue</strong>. An operator must click <strong>Approve &amp; Send</strong> before transmission.</li>
         <li><strong>PII Sanitization:</strong> All outgoing text is automatically stripped of credit card numbers, SSNs, phone numbers, and API keys.</li>
+      </ul>
+    </div>
+
+    <!-- WhatsApp Section -->
+    <div class="guide-section">
+      <h3>💬 WhatsApp Account Configuration (Local QR Bridge or Meta Cloud API)</h3>
+      <p>Connect one or more WhatsApp accounts in <strong>Accounts &amp; Settings &rarr; + Connect WhatsApp Account</strong>:</p>
+      <ul>
+        <li><strong>Option 1 — Private Local QR Bridge (WAHA / Evolution API):</strong>
+          <ol style="margin-top: 6px;">
+            <li>Click <strong>Start Built-in WAHA Bridge</strong> in <strong>Accounts &amp; Settings</strong> (or run manually: <span class="guide-code">docker run -d -p 3000:3000 devlikeapro/waha</span>).</li>
+            <li>Select <strong>WAHA</strong> (or <strong>Evolution API</strong>), use the built-in URL <span class="guide-code">http://perfient_whatsapp_bridge:3000</span> (or <span class="guide-code">http://host.docker.internal:3000</span> for a host container) and Session Name <span class="guide-code">default</span>, then save.</li>
+            <li>Click <strong>Connect / QR</strong> on the account card and scan the QR code in <strong>WhatsApp &rarr; Settings &rarr; Linked Devices</strong>.</li>
+            <li>Optionally point your bridge webhook to <span class="guide-code">/api/communication-hub/whatsapp/webhook</span> for real-time incoming messages.</li>
+          </ol>
+        </li>
+        <li><strong>Option 2 — Direct Meta WhatsApp Business Cloud API:</strong>
+          <ol style="margin-top: 6px;">
+            <li>Enter your <strong>Phone Number ID</strong> and Permanent System User <strong>Access Token</strong> from Meta Developer Portal.</li>
+            <li>Configure Meta Webhooks with Callback URL <span class="guide-code">https://&lt;your-domain&gt;/api/communication-hub/whatsapp/webhook</span> and the <strong>Verify Token</strong> configured on your account.</li>
+          </ol>
+        </li>
       </ul>
     </div>
 
@@ -315,17 +589,20 @@
   <!-- ===================================================================== -->
   <script>
     const API_BASE = '/api/communication-hub';
+    let emailAccountsCache = [];
+    let waAccountsCache = [];
     let currentViewingEmail = null;
+    let activeQrAccountId = null;
+
+    const PROVIDER_PRESETS = {
+      gmail: { hostname: 'smtp.gmail.com', port: 587, use_tls: false, start_tls: true, imap_hostname: 'imap.gmail.com', imap_port: 993, imap_use_ssl: true },
+      outlook: { hostname: 'smtp.office365.com', port: 587, use_tls: false, start_tls: true, imap_hostname: 'outlook.office365.com', imap_port: 993, imap_use_ssl: true },
+      postfix: { hostname: 'host.docker.internal', port: 25, use_tls: false, start_tls: false, imap_hostname: 'host.docker.internal', imap_port: 993, imap_use_ssl: true }
+    };
 
     // Tab Navigation
     document.querySelectorAll('.tab-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-        document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
-        btn.classList.add('active');
-        const paneId = btn.getAttribute('data-tab');
-        document.getElementById(paneId)?.classList.add('active');
-      });
+      btn.addEventListener('click', () => switchTab(btn.getAttribute('data-tab')));
     });
 
     function switchTab(paneId) {
@@ -338,15 +615,228 @@
     }
 
     // -----------------------------------------------------------------------
-    // INBOX FUNCTIONS
+    // EMAIL ACCOUNTS & DROPDOWN SYNC
+    // -----------------------------------------------------------------------
+    async function loadEmailAccounts() {
+      try {
+        const res = await fetch(`${API_BASE}/accounts`);
+        if (!res.ok) return;
+        const data = await res.json();
+        emailAccountsCache = data.accounts || [];
+        renderEmailAccountSelectors();
+        renderEmailAccountCards();
+      } catch (err) {
+        console.error('Failed to load email accounts:', err);
+      }
+    }
+
+    function renderEmailAccountSelectors() {
+      const inboxSel = document.getElementById('inbox-account-filter');
+      const outboxSel = document.getElementById('outbox-account-filter');
+      const cmpSel = document.getElementById('cmp-account');
+      const prevInbox = inboxSel.value || 'all';
+      const prevOutbox = outboxSel.value || 'all';
+      const prevCmp = cmpSel.value;
+
+      const filterOpts = '<option value="all">All Email Accounts</option>' +
+        emailAccountsCache.map(a =>
+          `<option value="${escapeHtml(a.id)}">${escapeHtml(a.label)} (${escapeHtml(a.sender_email)})${a.unread_count ? ` [${a.unread_count}]` : ''}</option>`
+        ).join('');
+      inboxSel.innerHTML = filterOpts;
+      outboxSel.innerHTML = filterOpts;
+
+      if ([...inboxSel.options].some(o => o.value === prevInbox)) inboxSel.value = prevInbox;
+      if ([...outboxSel.options].some(o => o.value === prevOutbox)) outboxSel.value = prevOutbox;
+
+      cmpSel.innerHTML = emailAccountsCache.map(a =>
+        `<option value="${escapeHtml(a.id)}">${escapeHtml(a.label)} &lt;${escapeHtml(a.sender_email)}&gt;${a.is_default ? ' (Default)' : ''}</option>`
+      ).join('');
+      if (prevCmp && [...cmpSel.options].some(o => o.value === prevCmp)) {
+        cmpSel.value = prevCmp;
+      } else {
+        const def = emailAccountsCache.find(a => a.is_default) || emailAccountsCache[0];
+        if (def) cmpSel.value = def.id;
+      }
+    }
+
+    function renderEmailAccountCards() {
+      const container = document.getElementById('email-accounts-list');
+      if (!emailAccountsCache.length) {
+        container.innerHTML = '<div class="empty-state">No email accounts configured.</div>';
+        return;
+      }
+      container.innerHTML = emailAccountsCache.map(a => `
+        <div class="account-card ${a.is_default ? 'is-default' : ''}">
+          <div>
+            <div class="account-card-header">
+              <div>
+                <div class="account-card-title">${escapeHtml(a.label)}</div>
+                <div class="account-card-sub">${escapeHtml(a.sender_email)}</div>
+              </div>
+              <div style="display: flex; gap: 4px; flex-wrap: wrap;">
+                <span class="badge badge-info">${escapeHtml(a.provider || 'custom')}</span>
+                ${a.is_default ? '<span class="badge badge-success">Default</span>' : ''}
+              </div>
+            </div>
+            <div class="account-card-meta" style="margin-top: 8px;">
+              SMTP: ${escapeHtml(a.hostname)}:${a.port} | IMAP: ${escapeHtml(a.imap_hostname || 'auto')}:${a.imap_port}<br>
+              Unread: <strong>${a.unread_count || 0}</strong> | Approval: ${a.require_approval_external ? 'External Queue' : 'Auto'}
+            </div>
+          </div>
+          <div class="inline-actions">
+            <button type="button" class="btn btn-secondary btn-sm" onclick="testEmailAcct('${a.id}', 'smtp')">Test SMTP</button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="testEmailAcct('${a.id}', 'imap')">Test IMAP</button>
+            ${a.is_default ? '' : `<button type="button" class="btn btn-secondary btn-sm" onclick="setDefaultEmailAcct('${a.id}')">Set Default</button>`}
+            <button type="button" class="btn btn-secondary btn-sm" onclick="editEmailAcct('${a.id}')">Edit</button>
+            ${emailAccountsCache.length > 1 ? `<button type="button" class="btn btn-danger btn-sm" onclick="deleteEmailAcct('${a.id}')">Delete</button>` : ''}
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function openEmailEditor(acct = null) {
+      const panel = document.getElementById('email-account-editor');
+      document.getElementById('email-editor-title').textContent = acct ? `Edit Account: ${acct.label}` : 'Add Email Account';
+      document.getElementById('ea-id').value = acct ? acct.id : '';
+      document.getElementById('ea-label').value = acct ? acct.label : '';
+      document.getElementById('ea-provider').value = acct ? (acct.provider || 'custom') : 'gmail';
+      document.getElementById('ea-sender').value = acct ? acct.sender_email : '';
+      document.getElementById('ea-hostname').value = acct ? acct.hostname : 'smtp.gmail.com';
+      document.getElementById('ea-port').value = acct ? acct.port : 587;
+      document.getElementById('ea-username').value = acct ? (acct.username || '') : '';
+      document.getElementById('ea-password').value = acct ? (acct.password || '') : '';
+      document.getElementById('ea-starttls').checked = acct ? Boolean(acct.start_tls) : true;
+      document.getElementById('ea-tls').checked = acct ? Boolean(acct.use_tls) : false;
+      document.getElementById('ea-imap-hostname').value = acct ? (acct.imap_hostname || '') : 'imap.gmail.com';
+      document.getElementById('ea-imap-port').value = acct ? acct.imap_port : 993;
+      document.getElementById('ea-imap-folder').value = acct ? (acct.imap_folder || 'INBOX') : 'INBOX';
+      document.getElementById('ea-imap-username').value = acct ? (acct.imap_username || '') : '';
+      document.getElementById('ea-imap-password').value = acct ? (acct.imap_password || '') : '';
+      document.getElementById('ea-imap-ssl').checked = acct ? acct.imap_use_ssl !== false : true;
+      document.getElementById('ea-internal-domain').value = acct ? (acct.allowed_internal_domain || 'perfient.local') : 'perfient.local';
+      document.getElementById('ea-approval').checked = acct ? Boolean(acct.require_approval_external) : true;
+      document.getElementById('ea-default').checked = acct ? Boolean(acct.is_default) : false;
+      document.getElementById('ea-enabled').checked = acct ? acct.enabled !== false : true;
+      panel.style.display = 'block';
+      panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    document.getElementById('btn-new-email-acct').addEventListener('click', () => openEmailEditor(null));
+    document.getElementById('btn-cancel-email-acct').addEventListener('click', () => {
+      document.getElementById('email-account-editor').style.display = 'none';
+    });
+
+    document.getElementById('ea-provider').addEventListener('change', (e) => {
+      const preset = PROVIDER_PRESETS[e.target.value];
+      if (!preset) return;
+      document.getElementById('ea-hostname').value = preset.hostname;
+      document.getElementById('ea-port').value = preset.port;
+      document.getElementById('ea-tls').checked = preset.use_tls;
+      document.getElementById('ea-starttls').checked = preset.start_tls;
+      document.getElementById('ea-imap-hostname').value = preset.imap_hostname;
+      document.getElementById('ea-imap-port').value = preset.imap_port;
+      document.getElementById('ea-imap-ssl').checked = preset.imap_use_ssl;
+    });
+
+    function editEmailAcct(id) {
+      const acct = emailAccountsCache.find(a => a.id === id);
+      if (acct) openEmailEditor(acct);
+    }
+
+    document.getElementById('email-account-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const statusEl = document.getElementById('email-acct-action-status');
+      const id = document.getElementById('ea-id').value.trim();
+      const payload = {
+        label: document.getElementById('ea-label').value,
+        provider: document.getElementById('ea-provider').value,
+        sender_email: document.getElementById('ea-sender').value,
+        hostname: document.getElementById('ea-hostname').value,
+        port: parseInt(document.getElementById('ea-port').value, 10),
+        username: document.getElementById('ea-username').value,
+        password: document.getElementById('ea-password').value,
+        start_tls: document.getElementById('ea-starttls').checked,
+        use_tls: document.getElementById('ea-tls').checked,
+        imap_hostname: document.getElementById('ea-imap-hostname').value,
+        imap_port: parseInt(document.getElementById('ea-imap-port').value, 10),
+        imap_folder: document.getElementById('ea-imap-folder').value,
+        imap_username: document.getElementById('ea-imap-username').value,
+        imap_password: document.getElementById('ea-imap-password').value,
+        imap_use_ssl: document.getElementById('ea-imap-ssl').checked,
+        allowed_internal_domain: document.getElementById('ea-internal-domain').value,
+        require_approval_external: document.getElementById('ea-approval').checked,
+        is_default: document.getElementById('ea-default').checked,
+        enabled: document.getElementById('ea-enabled').checked
+      };
+
+      const url = id ? `${API_BASE}/accounts/${encodeURIComponent(id)}` : `${API_BASE}/accounts`;
+      const method = id ? 'PUT' : 'POST';
+      statusEl.textContent = 'Saving email account...';
+      statusEl.style.color = 'var(--text-muted)';
+      try {
+        const res = await fetch(url, {
+          method,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (res.ok) {
+          statusEl.textContent = '✓ Email account saved.';
+          statusEl.style.color = 'var(--success)';
+          document.getElementById('email-account-editor').style.display = 'none';
+          await refreshAll();
+        } else {
+          statusEl.textContent = `✗ ${data.detail || 'Save failed.'}`;
+          statusEl.style.color = 'var(--danger)';
+        }
+      } catch (err) {
+        statusEl.textContent = '✗ Network error saving account.';
+        statusEl.style.color = 'var(--danger)';
+      }
+    });
+
+    async function testEmailAcct(id, kind) {
+      const statusEl = document.getElementById('email-acct-action-status');
+      statusEl.textContent = `Testing ${kind.toUpperCase()} connection...`;
+      statusEl.style.color = 'var(--text-muted)';
+      try {
+        const res = await fetch(`${API_BASE}/accounts/${encodeURIComponent(id)}/test-${kind}`, { method: 'POST' });
+        const data = await res.json();
+        statusEl.textContent = (res.ok ? '✓ ' : '✗ ') + (data.detail || 'Test completed');
+        statusEl.style.color = res.ok ? 'var(--success)' : 'var(--danger)';
+      } catch (err) {
+        statusEl.textContent = '✗ Connection test failed.';
+        statusEl.style.color = 'var(--danger)';
+      }
+    }
+
+    async function setDefaultEmailAcct(id) {
+      await fetch(`${API_BASE}/accounts/${encodeURIComponent(id)}/set-default`, { method: 'POST' });
+      await refreshAll();
+    }
+
+    async function deleteEmailAcct(id) {
+      if (!confirm('Delete this email account configuration? Archived emails remain in local storage.')) return;
+      const res = await fetch(`${API_BASE}/accounts/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      if (!res.ok) {
+        const err = await res.json();
+        alert(err.detail || 'Could not delete account.');
+      }
+      await refreshAll();
+    }
+
+    // -----------------------------------------------------------------------
+    // EMAIL INBOX FUNCTIONS
     // -----------------------------------------------------------------------
     async function loadInbox() {
+      const accountId = document.getElementById('inbox-account-filter').value || 'all';
       const unreadOnly = document.getElementById('inbox-unread-only').checked;
       const search = document.getElementById('inbox-search').value.trim();
       const container = document.getElementById('inbox-container');
 
       try {
         const params = new URLSearchParams();
+        if (accountId !== 'all') params.append('account_id', accountId);
         if (unreadOnly) params.append('unread_only', 'true');
         if (search) params.append('query', search);
 
@@ -354,7 +844,7 @@
         if (!res.ok) return;
         const data = await res.json();
 
-        document.getElementById('inbox-unread-count').textContent = data.unread_count || 0;
+        document.getElementById('inbox-unread-count').textContent = data.total_unread_count ?? data.unread_count ?? 0;
 
         if (!data.emails || data.emails.length === 0) {
           container.innerHTML = '<div class="empty-state">No emails found in local inbox. Click "Sync Inbox (IMAP)" to fetch new mail.</div>';
@@ -367,6 +857,7 @@
               <span class="inbox-sender">
                 ${m.is_read ? '' : '<span class="unread-dot"></span>'}
                 ${escapeHtml(m.sender)}
+                <span class="channel-badge">${escapeHtml(m.account_label || m.account_id || 'default')}</span>
               </span>
               <span class="inbox-date">${escapeHtml(m.date_str || formatTimestamp(m.received_at))}</span>
             </div>
@@ -380,19 +871,22 @@
     }
 
     async function syncInbox() {
+      const accountId = document.getElementById('inbox-account-filter').value || 'all';
       const syncBtn = document.getElementById('btn-sync-inbox');
       const statusEl = document.getElementById('sync-status');
       syncBtn.disabled = true;
       syncBtn.textContent = '⏳ Syncing...';
-      statusEl.textContent = 'Connecting to IMAP...';
+      statusEl.textContent = accountId === 'all' ? 'Syncing all enabled IMAP accounts...' : 'Connecting to IMAP...';
       statusEl.style.color = 'var(--text-muted)';
 
       try {
-        const res = await fetch(`${API_BASE}/sync-inbox`, { method: 'POST' });
+        const qp = accountId !== 'all' ? `?account_id=${encodeURIComponent(accountId)}` : '';
+        const res = await fetch(`${API_BASE}/sync-inbox${qp}`, { method: 'POST' });
         const data = await res.json();
         if (res.ok) {
           statusEl.textContent = `✓ ${data.detail || 'Synced'}`;
           statusEl.style.color = 'var(--success)';
+          await loadEmailAccounts();
           await loadInbox();
         } else {
           statusEl.textContent = `✗ ${data.detail || 'Sync failed'}`;
@@ -415,13 +909,11 @@
         currentViewingEmail = msg;
 
         document.getElementById('view-email-subject').textContent = msg.subject || '(No Subject)';
+        document.getElementById('view-email-account').textContent = msg.account_label || msg.account_id || 'default';
         document.getElementById('view-email-from').textContent = msg.sender || 'Unknown';
         document.getElementById('view-email-to').textContent = msg.recipient || 'Me';
         document.getElementById('view-email-date').textContent = msg.date_str || formatTimestamp(msg.received_at);
-
-        const bodyEl = document.getElementById('view-email-body');
-        bodyEl.textContent = msg.body_text || '(Empty message body)';
-
+        document.getElementById('view-email-body').textContent = msg.body_text || '(Empty message body)';
         document.getElementById('view-email-toggle-read').textContent = msg.is_read ? 'Mark Unread' : 'Mark Read';
 
         document.getElementById('email-view-dialog').showModal();
@@ -432,10 +924,10 @@
     }
 
     document.getElementById('btn-sync-inbox').addEventListener('click', syncInbox);
+    document.getElementById('inbox-account-filter').addEventListener('change', loadInbox);
     document.getElementById('inbox-unread-only').addEventListener('change', loadInbox);
     document.getElementById('inbox-search').addEventListener('input', debounce(loadInbox, 300));
 
-    // Email Dialog Controls
     const emailDialog = document.getElementById('email-view-dialog');
     document.getElementById('view-email-close').addEventListener('click', () => emailDialog.close());
     document.getElementById('view-email-done').addEventListener('click', () => emailDialog.close());
@@ -444,14 +936,10 @@
     document.getElementById('view-email-toggle-read').addEventListener('click', async () => {
       if (!currentViewingEmail) return;
       const newStatus = !currentViewingEmail.is_read;
-      try {
-        await fetch(`${API_BASE}/inbox/${encodeURIComponent(currentViewingEmail.id)}/read?is_read=${newStatus}`, { method: 'PATCH' });
-        currentViewingEmail.is_read = newStatus;
-        document.getElementById('view-email-toggle-read').textContent = newStatus ? 'Mark Unread' : 'Mark Read';
-        loadInbox();
-      } catch (e) {
-        console.error(e);
-      }
+      await fetch(`${API_BASE}/inbox/${encodeURIComponent(currentViewingEmail.id)}/read?is_read=${newStatus}`, { method: 'PATCH' });
+      currentViewingEmail.is_read = newStatus;
+      document.getElementById('view-email-toggle-read').textContent = newStatus ? 'Mark Unread' : 'Mark Read';
+      loadInbox();
     });
 
     document.getElementById('view-email-reply').addEventListener('click', () => {
@@ -459,7 +947,12 @@
       emailDialog.close();
       switchTab('pane-outbox');
 
-      // Extract raw email address from sender
+      if (currentViewingEmail.account_id) {
+        const cmpSel = document.getElementById('cmp-account');
+        if ([...cmpSel.options].some(o => o.value === currentViewingEmail.account_id)) {
+          cmpSel.value = currentViewingEmail.account_id;
+        }
+      }
       const fromMatch = currentViewingEmail.sender.match(/<([^>]+)>/);
       const recipientAddr = fromMatch ? fromMatch[1] : currentViewingEmail.sender;
 
@@ -473,34 +966,40 @@
     // -----------------------------------------------------------------------
     // OUTBOX & APPROVALS FUNCTIONS
     // -----------------------------------------------------------------------
+    let emailPendingCount = 0;
+    let waPendingCount = 0;
+
+    function updateOutboxBadge() {
+      document.getElementById('outbox-pending-count').textContent = emailPendingCount + waPendingCount;
+    }
+
     async function loadQueue() {
       try {
         const res = await fetch(`${API_BASE}/queue`);
         if (!res.ok) return;
         const data = await res.json();
         const container = document.getElementById('queue-container');
-        const countBadge = document.getElementById('queue-count');
-        const tabPendingCount = document.getElementById('outbox-pending-count');
+        emailPendingCount = data.queue.length;
+        document.getElementById('queue-count').textContent = `${emailPendingCount} Pending`;
+        updateOutboxBadge();
 
-        countBadge.textContent = `${data.queue.length} Pending`;
-        tabPendingCount.textContent = data.queue.length;
-
-        if (data.queue.length === 0) {
-          container.innerHTML = '<div class="empty-state">No messages waiting for approval.</div>';
+        if (!data.queue.length) {
+          container.innerHTML = '<div class="empty-state">No email messages waiting for approval.</div>';
           return;
         }
 
         container.innerHTML = data.queue.map(msg => `
           <div class="queue-card" id="card-${msg.id}">
             <div class="queue-meta">
+              <span>From: <strong>${escapeHtml(msg.account_label || msg.sender_email || msg.account_id)}</strong></span>
               <span>Agent: <strong>${escapeHtml(msg.agent_id)}</strong></span>
               <span>To: <strong>${escapeHtml(msg.recipient)}</strong></span>
             </div>
             <div class="queue-subject">${escapeHtml(msg.subject)}</div>
             <div class="queue-body">${escapeHtml(msg.body)}</div>
             <div class="btn-group">
-              <button class="btn btn-success" onclick="approveMsg('${msg.id}')">Approve & Send</button>
-              <button class="btn btn-danger" onclick="rejectMsg('${msg.id}')">Reject</button>
+              <button class="btn btn-success btn-sm" onclick="approveMsg('${msg.id}')">Approve &amp; Send</button>
+              <button class="btn btn-danger btn-sm" onclick="rejectMsg('${msg.id}')">Reject</button>
             </div>
           </div>
         `).join('');
@@ -510,13 +1009,15 @@
     }
 
     async function loadMessages() {
+      const acctFilter = document.getElementById('outbox-account-filter').value || 'all';
       try {
-        const res = await fetch(`${API_BASE}/messages`);
+        const qp = acctFilter !== 'all' ? `?account_id=${encodeURIComponent(acctFilter)}` : '';
+        const res = await fetch(`${API_BASE}/messages${qp}`);
         if (!res.ok) return;
         const data = await res.json();
         const tbody = document.getElementById('messages-tbody');
-        if (data.messages.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="5" class="empty-state">No recorded email activity yet.</td></tr>';
+        if (!data.messages.length) {
+          tbody.innerHTML = '<tr><td colspan="6" class="empty-state">No recorded email activity yet.</td></tr>';
           return;
         }
 
@@ -524,15 +1025,14 @@
           let badgeClass = 'badge-warning';
           if (m.status === 'sent') badgeClass = 'badge-success';
           if (m.status === 'failed' || m.status === 'rejected') badgeClass = 'badge-danger';
-          const timeStr = formatTimestamp(m.created_at);
-
           return `
             <tr>
+              <td><span class="channel-badge">${escapeHtml(m.account_label || m.account_id || 'default')}</span></td>
               <td>${escapeHtml(m.recipient)}</td>
               <td>${escapeHtml(m.subject)}</td>
               <td>${escapeHtml(m.agent_id)}</td>
               <td><span class="badge ${badgeClass}">${escapeHtml(m.status)}</span></td>
-              <td style="color: var(--text-muted);">${timeStr}</td>
+              <td style="color: var(--text-muted);">${formatTimestamp(m.created_at)}</td>
             </tr>
           `;
         }).join('');
@@ -541,41 +1041,34 @@
       }
     }
 
+    document.getElementById('outbox-account-filter').addEventListener('change', loadMessages);
+
     async function approveMsg(id) {
-      try {
-        const res = await fetch(`${API_BASE}/queue/${id}/approve`, { method: 'POST' });
-        if (res.ok) {
-          refreshAll();
-        } else {
-          const err = await res.json();
-          alert(`Failed to approve: ${err.detail || 'Unknown error'}`);
-        }
-      } catch (e) {
-        alert('Network error approving message.');
+      const res = await fetch(`${API_BASE}/queue/${encodeURIComponent(id)}/approve`, { method: 'POST' });
+      if (res.ok) refreshAll();
+      else {
+        const err = await res.json();
+        alert(`Failed to approve: ${err.detail || 'Unknown error'}`);
       }
     }
 
     async function rejectMsg(id) {
-      try {
-        const res = await fetch(`${API_BASE}/queue/${id}/reject`, { method: 'POST' });
-        if (res.ok) {
-          refreshAll();
-        }
-      } catch (e) {
-        alert('Network error rejecting message.');
-      }
+      const res = await fetch(`${API_BASE}/queue/${encodeURIComponent(id)}/reject`, { method: 'POST' });
+      if (res.ok) refreshAll();
     }
 
     document.getElementById('compose-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const statusEl = document.getElementById('compose-status');
       statusEl.textContent = 'Sending...';
+      statusEl.style.color = 'var(--text-muted)';
 
       const payload = {
+        account_id: document.getElementById('cmp-account').value || null,
         recipient: document.getElementById('cmp-recipient').value,
         subject: document.getElementById('cmp-subject').value,
         body: document.getElementById('cmp-body').value,
-        agent_id: 'manual-test'
+        agent_id: 'manual-operator'
       };
 
       try {
@@ -601,140 +1094,498 @@
     });
 
     // -----------------------------------------------------------------------
-    // SETTINGS FUNCTIONS (SMTP + IMAP)
+    // WHATSAPP ACCOUNTS, QR & MESSAGING FUNCTIONS
     // -----------------------------------------------------------------------
-    async function loadSettings() {
+    async function loadWhatsAppAccounts() {
       try {
-        const res = await fetch(`${API_BASE}/settings`);
+        const res = await fetch(`${API_BASE}/whatsapp/accounts`);
         if (!res.ok) return;
         const data = await res.json();
-
-        // SMTP
-        document.getElementById('cfg-hostname').value = data.hostname || 'localhost';
-        document.getElementById('cfg-port').value = data.port || 25;
-        document.getElementById('cfg-sender').value = data.sender_email || 'agent@perfient.local';
-        document.getElementById('cfg-username').value = data.username || '';
-        document.getElementById('cfg-password').value = data.password || '';
-        document.getElementById('cfg-internal-domain').value = data.allowed_internal_domain || 'perfient.local';
-        document.getElementById('cfg-approval').checked = Boolean(data.require_approval_external);
-        document.getElementById('cfg-starttls').checked = Boolean(data.start_tls);
-        document.getElementById('cfg-tls').checked = Boolean(data.use_tls);
-
-        // IMAP
-        document.getElementById('cfg-imap-hostname').value = data.imap_hostname || '';
-        document.getElementById('cfg-imap-port').value = data.imap_port || 993;
-        document.getElementById('cfg-imap-folder').value = data.imap_folder || 'INBOX';
-        document.getElementById('cfg-imap-username').value = data.imap_username || '';
-        document.getElementById('cfg-imap-password').value = data.imap_password || '';
-        document.getElementById('cfg-imap-ssl').checked = data.imap_use_ssl !== false;
+        waAccountsCache = data.accounts || [];
+        renderWaSelectors();
+        renderWaAccountCards();
       } catch (err) {
-        console.error('Failed to load settings:', err);
+        console.error('Failed to load WhatsApp accounts:', err);
       }
     }
 
-    document.getElementById('settings-form').addEventListener('submit', async (e) => {
+    function renderWaSelectors() {
+      const filterSel = document.getElementById('wa-account-filter');
+      const cmpSel = document.getElementById('wa-cmp-account');
+      const badge = document.getElementById('wa-conn-badge');
+      const prevFilter = filterSel.value || 'all';
+      const prevCmp = cmpSel.value;
+
+      filterSel.innerHTML = '<option value="all">All WhatsApp Accounts</option>' +
+        waAccountsCache.map(a =>
+          `<option value="${escapeHtml(a.id)}">${escapeHtml(a.label)} (${escapeHtml(a.mode)})</option>`
+        ).join('');
+      if ([...filterSel.options].some(o => o.value === prevFilter)) filterSel.value = prevFilter;
+
+      cmpSel.innerHTML = waAccountsCache.length
+        ? waAccountsCache.map(a => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.label)} (${escapeHtml(a.phone_number || a.mode)})${a.is_default ? ' (Default)' : ''}</option>`).join('')
+        : '<option value="">No WhatsApp accounts configured</option>';
+      if (prevCmp && [...cmpSel.options].some(o => o.value === prevCmp)) cmpSel.value = prevCmp;
+
+      const active = waAccountsCache.find(a => a.id === filterSel.value) || waAccountsCache.find(a => a.is_default) || waAccountsCache[0];
+      if (!active) {
+        badge.className = 'badge badge-info';
+        badge.textContent = 'Not Configured';
+      } else if (active.connection_status === 'connected') {
+        badge.className = 'badge badge-success';
+        badge.textContent = 'Connected';
+      } else if (active.connection_status === 'awaiting_qr') {
+        badge.className = 'badge badge-warning';
+        badge.textContent = 'Scan QR';
+      } else {
+        badge.className = 'badge badge-info';
+        badge.textContent = active.connection_status || 'Configured';
+      }
+    }
+
+    function renderWaAccountCards() {
+      const container = document.getElementById('wa-accounts-list');
+      if (!waAccountsCache.length) {
+        container.innerHTML = '<div class="empty-state">No WhatsApp accounts connected yet. Click "+ Connect WhatsApp Account" to add WAHA, Evolution, or Meta Cloud API.</div>';
+        return;
+      }
+
+      container.innerHTML = waAccountsCache.map(a => `
+        <div class="account-card ${a.is_default ? 'is-default' : ''}">
+          <div>
+            <div class="account-card-header">
+              <div>
+                <div class="account-card-title">${escapeHtml(a.label)}</div>
+                <div class="account-card-sub">${escapeHtml(a.phone_number || (a.mode === 'meta_cloud' ? a.phone_number_id : a.session_name))}</div>
+              </div>
+              <div style="display: flex; gap: 4px; flex-wrap: wrap;">
+                <span class="badge badge-whatsapp">${escapeHtml(a.mode)}</span>
+                ${a.is_default ? '<span class="badge badge-success">Default</span>' : ''}
+              </div>
+            </div>
+            <div class="account-card-meta" style="margin-top: 8px;">
+              Status: <strong>${escapeHtml(a.connection_status || 'configured')}</strong> |
+              Unread: <strong>${a.unread_count || 0}</strong><br>
+              ${a.mode === 'meta_cloud' ? `Phone ID: ${escapeHtml(a.phone_number_id)}` : `Bridge: ${escapeHtml(a.api_base_url)} (${escapeHtml(a.session_name)})`}
+            </div>
+          </div>
+          <div class="inline-actions">
+            ${a.mode !== 'meta_cloud' ? `<button type="button" class="btn btn-primary btn-sm" onclick="openWaQrModal('${a.id}')">Connect / QR</button>` : ''}
+            <button type="button" class="btn btn-secondary btn-sm" onclick="testWaAcct('${a.id}')">Test</button>
+            ${a.is_default ? '' : `<button type="button" class="btn btn-secondary btn-sm" onclick="setDefaultWaAcct('${a.id}')">Set Default</button>`}
+            <button type="button" class="btn btn-secondary btn-sm" onclick="editWaAcct('${a.id}')">Edit</button>
+            <button type="button" class="btn btn-danger btn-sm" onclick="deleteWaAcct('${a.id}')">Delete</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function toggleWaModeFields(mode) {
+      document.getElementById('waa-bridge-fields').style.display = mode === 'meta_cloud' ? 'none' : 'block';
+      document.getElementById('waa-meta-fields').style.display = mode === 'meta_cloud' ? 'block' : 'none';
+    }
+
+    function openWaEditor(acct = null) {
+      const panel = document.getElementById('wa-account-editor');
+      const mode = acct ? acct.mode : 'waha';
+      document.getElementById('wa-editor-title').textContent = acct ? `Edit WhatsApp: ${acct.label}` : 'Connect WhatsApp Account';
+      document.getElementById('waa-id').value = acct ? acct.id : '';
+      document.getElementById('waa-label').value = acct ? acct.label : '';
+      document.getElementById('waa-mode').value = mode;
+      document.getElementById('waa-phone').value = acct ? (acct.phone_number || '') : '';
+      document.getElementById('waa-trusted').value = acct ? (acct.trusted_numbers || '') : '';
+      document.getElementById('waa-approval').checked = acct ? Boolean(acct.require_approval) : true;
+      document.getElementById('waa-default').checked = acct ? Boolean(acct.is_default) : false;
+      document.getElementById('waa-enabled').checked = acct ? acct.enabled !== false : true;
+      document.getElementById('waa-base-url').value = acct ? (acct.api_base_url || 'http://perfient_whatsapp_bridge:3000') : 'http://perfient_whatsapp_bridge:3000';
+      document.getElementById('waa-session').value = acct ? (acct.session_name || 'default') : 'default';
+      document.getElementById('waa-api-key').value = acct ? (acct.api_key || '') : '';
+      document.getElementById('waa-phone-id').value = acct ? (acct.phone_number_id || '') : '';
+      document.getElementById('waa-waba-id').value = acct ? (acct.business_account_id || '') : '';
+      document.getElementById('waa-access-token').value = acct ? (acct.access_token || '') : '';
+      document.getElementById('waa-verify-token').value = acct ? (acct.webhook_verify_token || '') : '';
+      toggleWaModeFields(mode);
+      panel.style.display = 'block';
+      panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    document.getElementById('btn-new-wa-acct').addEventListener('click', () => openWaEditor(null));
+    document.getElementById('btn-cancel-wa-acct').addEventListener('click', () => {
+      document.getElementById('wa-account-editor').style.display = 'none';
+    });
+    document.getElementById('waa-mode').addEventListener('change', (e) => toggleWaModeFields(e.target.value));
+
+    function editWaAcct(id) {
+      const acct = waAccountsCache.find(a => a.id === id);
+      if (acct) openWaEditor(acct);
+    }
+
+    document.getElementById('wa-account-form').addEventListener('submit', async (e) => {
       e.preventDefault();
-      const statusEl = document.getElementById('settings-status');
-      statusEl.textContent = 'Saving...';
-      statusEl.style.color = 'var(--text-muted)';
-
+      const statusEl = document.getElementById('wa-acct-action-status');
+      const id = document.getElementById('waa-id').value.trim();
       const payload = {
-        hostname: document.getElementById('cfg-hostname').value,
-        port: parseInt(document.getElementById('cfg-port').value, 10),
-        sender_email: document.getElementById('cfg-sender').value,
-        username: document.getElementById('cfg-username').value,
-        password: document.getElementById('cfg-password').value,
-        allowed_internal_domain: document.getElementById('cfg-internal-domain').value,
-        require_approval_external: document.getElementById('cfg-approval').checked,
-        start_tls: document.getElementById('cfg-starttls').checked,
-        use_tls: document.getElementById('cfg-tls').checked,
-
-        imap_hostname: document.getElementById('cfg-imap-hostname').value,
-        imap_port: parseInt(document.getElementById('cfg-imap-port').value, 10),
-        imap_folder: document.getElementById('cfg-imap-folder').value,
-        imap_username: document.getElementById('cfg-imap-username').value,
-        imap_password: document.getElementById('cfg-imap-password').value,
-        imap_use_ssl: document.getElementById('cfg-imap-ssl').checked
+        label: document.getElementById('waa-label').value,
+        mode: document.getElementById('waa-mode').value,
+        phone_number: document.getElementById('waa-phone').value,
+        trusted_numbers: document.getElementById('waa-trusted').value,
+        require_approval: document.getElementById('waa-approval').checked,
+        is_default: document.getElementById('waa-default').checked,
+        enabled: document.getElementById('waa-enabled').checked,
+        api_base_url: document.getElementById('waa-base-url').value,
+        session_name: document.getElementById('waa-session').value,
+        api_key: document.getElementById('waa-api-key').value,
+        phone_number_id: document.getElementById('waa-phone-id').value,
+        business_account_id: document.getElementById('waa-waba-id').value,
+        access_token: document.getElementById('waa-access-token').value,
+        webhook_verify_token: document.getElementById('waa-verify-token').value
       };
-
+      const url = id ? `${API_BASE}/whatsapp/accounts/${encodeURIComponent(id)}` : `${API_BASE}/whatsapp/accounts`;
+      const method = id ? 'PUT' : 'POST';
+      statusEl.textContent = 'Saving WhatsApp account...';
+      statusEl.style.color = 'var(--text-muted)';
       try {
-        const res = await fetch(`${API_BASE}/settings`, {
-          method: 'POST',
+        const res = await fetch(url, {
+          method,
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
         });
+        const data = await res.json();
         if (res.ok) {
-          statusEl.textContent = 'Settings saved successfully.';
+          statusEl.textContent = '✓ WhatsApp account saved.';
           statusEl.style.color = 'var(--success)';
+          document.getElementById('wa-account-editor').style.display = 'none';
+          await refreshAll();
         } else {
-          statusEl.textContent = 'Failed to save settings.';
+          statusEl.textContent = `✗ ${data.detail || 'Save failed.'}`;
           statusEl.style.color = 'var(--danger)';
         }
       } catch (err) {
-        statusEl.textContent = 'Error saving settings.';
+        statusEl.textContent = '✗ Network error saving WhatsApp account.';
         statusEl.style.color = 'var(--danger)';
       }
     });
 
-    document.getElementById('btn-test-smtp').addEventListener('click', async () => {
-      const statusEl = document.getElementById('settings-status');
-      statusEl.textContent = 'Testing Outbound SMTP connection...';
+    async function testWaAcct(id) {
+      const statusEl = document.getElementById('wa-acct-action-status');
+      statusEl.textContent = 'Checking WhatsApp status...';
       statusEl.style.color = 'var(--text-muted)';
       try {
-        const res = await fetch(`${API_BASE}/test-connection`, { method: 'POST' });
+        const res = await fetch(`${API_BASE}/whatsapp/accounts/${encodeURIComponent(id)}/test`, { method: 'POST' });
+        const data = await res.json();
+        statusEl.textContent = (res.ok ? '✓ ' : '✗ ') + (data.detail || 'Checked');
+        statusEl.style.color = data.connection_status === 'connected' ? 'var(--success)' : (res.ok ? 'var(--warning)' : 'var(--danger)');
+        await loadWhatsAppAccounts();
+      } catch (err) {
+        statusEl.textContent = '✗ WhatsApp status check failed.';
+        statusEl.style.color = 'var(--danger)';
+      }
+    }
+
+    async function setDefaultWaAcct(id) {
+      await fetch(`${API_BASE}/whatsapp/accounts/${encodeURIComponent(id)}/set-default`, { method: 'POST' });
+      await refreshAll();
+    }
+
+    async function deleteWaAcct(id) {
+      if (!confirm('Remove this WhatsApp account configuration?')) return;
+      await fetch(`${API_BASE}/whatsapp/accounts/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      await refreshAll();
+    }
+
+    // QR Dialog
+    const waQrDialog = document.getElementById('wa-qr-dialog');
+    document.getElementById('wa-qr-close').addEventListener('click', () => waQrDialog.close());
+    waQrDialog.addEventListener('click', (e) => { if (e.target === waQrDialog) waQrDialog.close(); });
+
+    async function openWaQrModal(accountId) {
+      activeQrAccountId = accountId;
+      waQrDialog.showModal();
+      await loadQrForAccount(accountId);
+    }
+
+    async function startBuiltInBridge(statusTargetId = 'wa-acct-action-status', accountId = null) {
+      const statusEl = document.getElementById(statusTargetId);
+      if (statusEl) {
+        statusEl.textContent = 'Starting built-in WAHA bridge (first launch pulls Docker image, please wait)...';
+        statusEl.style.color = 'var(--text-muted)';
+      }
+      try {
+        const qp = accountId ? `?account_id=${encodeURIComponent(accountId)}` : '';
+        const res = await fetch(`${API_BASE}/whatsapp/bridge/start${qp}`, { method: 'POST' });
         const data = await res.json();
         if (res.ok) {
-          statusEl.textContent = '✓ ' + (data.detail || 'SMTP test succeeded.');
-          statusEl.style.color = 'var(--success)';
-          refreshAll();
-        } else {
-          statusEl.textContent = '✗ ' + (data.detail || 'SMTP test failed.');
+          if (statusEl) {
+            statusEl.textContent = '✓ ' + (data.detail || 'Built-in WAHA bridge started.');
+            statusEl.style.color = 'var(--success)';
+          }
+          await loadWhatsAppAccounts();
+          return true;
+        }
+        if (statusEl) {
+          statusEl.textContent = '✗ ' + (data.detail || 'Could not start built-in WAHA bridge.');
           statusEl.style.color = 'var(--danger)';
         }
-      } catch (e) {
-        statusEl.textContent = 'SMTP connection test failed.';
+        return false;
+      } catch (err) {
+        if (statusEl) {
+          statusEl.textContent = '✗ Network error starting built-in WAHA bridge.';
+          statusEl.style.color = 'var(--danger)';
+        }
+        return false;
+      }
+    }
+
+    document.getElementById('btn-start-wa-bridge').addEventListener('click', () => startBuiltInBridge('wa-acct-action-status'));
+
+    async function loadQrForAccount(accountId) {
+      const box = document.getElementById('wa-qr-box');
+      const statusEl = document.getElementById('wa-qr-status');
+      box.innerHTML = '<span style="color: var(--text-muted); font-size: 13px;">Starting WhatsApp bridge &amp; fetching QR code (first launch pulls WAHA image)...</span>';
+      statusEl.textContent = '';
+      try {
+        const res = await fetch(`${API_BASE}/whatsapp/accounts/${encodeURIComponent(accountId)}/qr`, { method: 'POST' });
+        const data = await res.json();
+        if (!res.ok) {
+          box.innerHTML = `<span style="color: var(--danger); font-size: 13px;">${escapeHtml(data.detail || 'Could not load QR code.')}</span>`;
+          return;
+        }
+        if (data.already_connected) {
+          box.innerHTML = '<span style="color: var(--success); font-size: 14px; font-weight: 600;">✓ WhatsApp is already paired and connected!</span>';
+          await loadWhatsAppAccounts();
+        } else if (data.qr_image) {
+          box.innerHTML = `<img src="${data.qr_image}" alt="WhatsApp Pairing QR Code">`;
+        } else if (data.qr_text) {
+          box.innerHTML = `<div class="guide-code" style="word-break: break-all;">${escapeHtml(data.qr_text)}</div>`;
+        } else {
+          box.innerHTML = '<span style="color: var(--success); font-size: 13px;">Session may already be paired. Click Check Connected.</span>';
+        }
+        statusEl.textContent = data.detail || '';
+        statusEl.style.color = 'var(--text-muted)';
+      } catch (err) {
+        box.innerHTML = '<span style="color: var(--danger); font-size: 13px;">Bridge unreachable. Click "Start Built-in Bridge" below or check your Bridge URL.</span>';
+      }
+    }
+
+    document.getElementById('btn-wa-qr-start-bridge').addEventListener('click', async () => {
+      const ok = await startBuiltInBridge('wa-qr-status', activeQrAccountId);
+      if (ok && activeQrAccountId) {
+        await loadQrForAccount(activeQrAccountId);
+      }
+    });
+
+    document.getElementById('btn-wa-qr-open').addEventListener('click', () => {
+      const target = document.getElementById('wa-account-filter').value;
+      const acct = (target && target !== 'all' ? waAccountsCache.find(a => a.id === target) : waAccountsCache[0]);
+      if (!acct) {
+        switchTab('pane-settings');
+        openWaEditor(null);
+        return;
+      }
+      openWaQrModal(acct.id);
+    });
+    document.getElementById('btn-wa-qr-refresh').addEventListener('click', () => {
+      if (activeQrAccountId) loadQrForAccount(activeQrAccountId);
+    });
+    document.getElementById('btn-wa-qr-check').addEventListener('click', async () => {
+      if (!activeQrAccountId) return;
+      const statusEl = document.getElementById('wa-qr-status');
+      const res = await fetch(`${API_BASE}/whatsapp/accounts/${encodeURIComponent(activeQrAccountId)}/test`, { method: 'POST' });
+      const data = await res.json();
+      statusEl.textContent = data.detail || data.connection_status;
+      statusEl.style.color = data.connection_status === 'connected' ? 'var(--success)' : 'var(--warning)';
+      await loadWhatsAppAccounts();
+    });
+
+    async function loadWhatsAppMessages() {
+      const acctId = document.getElementById('wa-account-filter').value || 'all';
+      const unreadOnly = document.getElementById('wa-unread-only').checked;
+      const query = document.getElementById('wa-search').value.trim();
+
+      try {
+        const params = new URLSearchParams();
+        if (acctId !== 'all') params.append('account_id', acctId);
+        if (unreadOnly) params.append('unread_only', 'true');
+        if (query) params.append('query', query);
+
+        const [msgRes, qRes] = await Promise.all([
+          fetch(`${API_BASE}/whatsapp/messages?${params.toString()}`),
+          fetch(`${API_BASE}/whatsapp/queue`)
+        ]);
+        if (msgRes.ok) {
+          const data = await msgRes.json();
+          document.getElementById('wa-unread-count').textContent = data.unread_count || 0;
+          const container = document.getElementById('wa-messages-container');
+          if (!data.messages || !data.messages.length) {
+            container.innerHTML = '<div class="empty-state">No WhatsApp messages recorded yet.</div>';
+          } else {
+            container.innerHTML = data.messages.map(m => {
+              const badgeCls = m.direction === 'inbound' ? 'badge-whatsapp' : (m.status === 'sent' ? 'badge-info' : (m.status === 'failed' || m.status === 'rejected' ? 'badge-danger' : 'badge-warning'));
+              return `
+                <div class="wa-msg-item ${m.direction === 'inbound' ? 'inbound' : 'outbound'}">
+                  <div class="inbox-meta">
+                    <span class="inbox-sender">
+                      ${m.direction === 'inbound' && !m.is_read ? '<span class="unread-dot"></span>' : ''}
+                      ${escapeHtml(m.peer_name ? `${m.peer_name} (+${m.peer_number})` : `+${m.peer_number}`)}
+                      <span class="channel-badge">${escapeHtml(m.account_label || m.account_id)}</span>
+                    </span>
+                    <span class="badge ${badgeCls}">${escapeHtml(m.direction)} · ${escapeHtml(m.status)}</span>
+                  </div>
+                  <div class="wa-msg-body">${escapeHtml(m.body)}</div>
+                  <div class="wa-msg-footer">
+                    <span>${formatTimestamp(m.timestamp)}</span>
+                    <div class="inline-actions">
+                      ${m.direction === 'inbound' ? `<button type="button" class="btn btn-secondary btn-sm" onclick="toggleWaRead('${m.id}', ${!m.is_read})">${m.is_read ? 'Mark Unread' : 'Mark Read'}</button>` : ''}
+                      <button type="button" class="btn btn-secondary btn-sm" onclick="replyWa('${escapeHtml(m.peer_number)}', '${escapeHtml(m.account_id)}')">Reply</button>
+                    </div>
+                  </div>
+                </div>
+              `;
+            }).join('');
+          }
+        }
+        if (qRes.ok) {
+          const qData = await qRes.json();
+          const qList = qData.queue || [];
+          waPendingCount = qList.length;
+          document.getElementById('wa-queue-count').textContent = `${waPendingCount} Pending`;
+          updateOutboxBadge();
+          const qSec = document.getElementById('wa-queue-section');
+          const qCon = document.getElementById('wa-queue-container');
+          qSec.style.display = qList.length ? 'block' : 'none';
+          qCon.innerHTML = qList.map(q => `
+            <div class="queue-card">
+              <div class="queue-meta">
+                <span>Account: <strong>${escapeHtml(q.account_label || q.account_id)}</strong></span>
+                <span>To: <strong>+${escapeHtml(q.peer_number)}</strong></span>
+                <span>Agent: <strong>${escapeHtml(q.agent_id)}</strong></span>
+              </div>
+              <div class="queue-body">${escapeHtml(q.body)}</div>
+              <div class="btn-group">
+                <button class="btn btn-success btn-sm" onclick="approveWa('${q.id}')">Approve &amp; Send</button>
+                <button class="btn btn-danger btn-sm" onclick="rejectWa('${q.id}')">Reject</button>
+              </div>
+            </div>
+          `).join('');
+        }
+      } catch (err) {
+        console.error('Failed to load WhatsApp messages:', err);
+      }
+    }
+
+    function replyWa(peerNumber, accountId) {
+      document.getElementById('wa-cmp-recipient').value = '+' + peerNumber.replace(/^\+/, '');
+      const cmpSel = document.getElementById('wa-cmp-account');
+      if (accountId && [...cmpSel.options].some(o => o.value === accountId)) {
+        cmpSel.value = accountId;
+      }
+      document.getElementById('wa-cmp-body').focus();
+    }
+
+    async function toggleWaRead(msgId, isRead) {
+      await fetch(`${API_BASE}/whatsapp/messages/${encodeURIComponent(msgId)}/read?is_read=${isRead}`, { method: 'PATCH' });
+      await refreshAll();
+    }
+
+    async function approveWa(msgId) {
+      const res = await fetch(`${API_BASE}/whatsapp/queue/${encodeURIComponent(msgId)}/approve`, { method: 'POST' });
+      if (!res.ok) {
+        const err = await res.json();
+        alert(err.detail || 'WhatsApp dispatch failed.');
+      }
+      await refreshAll();
+    }
+
+    async function rejectWa(msgId) {
+      await fetch(`${API_BASE}/whatsapp/queue/${encodeURIComponent(msgId)}/reject`, { method: 'POST' });
+      await refreshAll();
+    }
+
+    document.getElementById('btn-wa-sync').addEventListener('click', async () => {
+      const statusEl = document.getElementById('wa-sync-status');
+      const acctId = document.getElementById('wa-account-filter').value || 'all';
+      statusEl.textContent = 'Syncing WhatsApp messages...';
+      statusEl.style.color = 'var(--text-muted)';
+      try {
+        const qp = acctId !== 'all' ? `?account_id=${encodeURIComponent(acctId)}` : '';
+        const res = await fetch(`${API_BASE}/whatsapp/sync${qp}`, { method: 'POST' });
+        const data = await res.json();
+        statusEl.textContent = (res.ok ? '✓ ' : '✗ ') + (data.detail || 'Done');
+        statusEl.style.color = res.ok ? 'var(--success)' : 'var(--danger)';
+        await refreshAll();
+      } catch (err) {
+        statusEl.textContent = '✗ WhatsApp sync error.';
         statusEl.style.color = 'var(--danger)';
       }
     });
 
-    document.getElementById('btn-test-imap').addEventListener('click', async () => {
-      const statusEl = document.getElementById('settings-status');
-      statusEl.textContent = 'Testing Inbound IMAP connection...';
+    document.getElementById('wa-compose-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const statusEl = document.getElementById('wa-compose-status');
+      const accountId = document.getElementById('wa-cmp-account').value;
+      if (!accountId) {
+        statusEl.textContent = '✗ Configure a WhatsApp account first.';
+        statusEl.style.color = 'var(--danger)';
+        return;
+      }
+      statusEl.textContent = 'Sending...';
       statusEl.style.color = 'var(--text-muted)';
       try {
-        const res = await fetch(`${API_BASE}/test-imap-connection`, { method: 'POST' });
+        const res = await fetch(`${API_BASE}/whatsapp/send`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            account_id: accountId,
+            recipient: document.getElementById('wa-cmp-recipient').value,
+            body: document.getElementById('wa-cmp-body').value,
+            agent_id: 'manual-operator'
+          })
+        });
         const data = await res.json();
         if (res.ok) {
-          statusEl.textContent = '✓ ' + (data.detail || 'IMAP test succeeded.');
-          statusEl.style.color = 'var(--success)';
+          statusEl.textContent = data.status === 'pending_approval' ? '⏳ Queued for human approval' : '✓ WhatsApp message sent';
+          statusEl.style.color = data.status === 'pending_approval' ? 'var(--warning)' : 'var(--success)';
+          document.getElementById('wa-cmp-body').value = '';
+          await refreshAll();
         } else {
-          statusEl.textContent = '✗ ' + (data.detail || 'IMAP test failed.');
+          statusEl.textContent = '✗ ' + (data.detail || 'Send failed.');
           statusEl.style.color = 'var(--danger)';
         }
-      } catch (e) {
-        statusEl.textContent = 'IMAP connection test failed.';
+      } catch (err) {
+        statusEl.textContent = '✗ Error sending WhatsApp message.';
         statusEl.style.color = 'var(--danger)';
       }
+    });
+
+    document.getElementById('wa-account-filter').addEventListener('change', () => {
+      renderWaSelectors();
+      loadWhatsAppMessages();
+    });
+    document.getElementById('wa-unread-only').addEventListener('change', loadWhatsAppMessages);
+    document.getElementById('wa-search').addEventListener('input', debounce(loadWhatsAppMessages, 300));
+
+    document.getElementById('wa-webhook-url').textContent = `${window.location.origin}${API_BASE}/whatsapp/webhook`;
+    document.getElementById('btn-copy-webhook').addEventListener('click', async () => {
+      const url = document.getElementById('wa-webhook-url').textContent;
+      try {
+        await navigator.clipboard.writeText(url);
+        document.getElementById('btn-copy-webhook').textContent = '✓ Copied';
+        setTimeout(() => { document.getElementById('btn-copy-webhook').textContent = 'Copy Webhook URL'; }, 1800);
+      } catch (e) {}
     });
 
     // -----------------------------------------------------------------------
-    // GUIDE DIALOG
+    // GUIDE DIALOG & HELPERS
     // -----------------------------------------------------------------------
     const guideDialog = document.getElementById('guide-dialog');
     document.getElementById('btn-guide').addEventListener('click', () => guideDialog.showModal());
     document.getElementById('guide-close-btn').addEventListener('click', () => guideDialog.close());
     document.getElementById('guide-ok-btn').addEventListener('click', () => guideDialog.close());
-    guideDialog.addEventListener('click', (e) => {
-      if (e.target === guideDialog) guideDialog.close();
-    });
-
+    guideDialog.addEventListener('click', (e) => { if (e.target === guideDialog) guideDialog.close(); });
     if (new URLSearchParams(window.location.search).get('guide') === 'true') {
       guideDialog.showModal();
     }
 
-    // -----------------------------------------------------------------------
-    // HELPERS
-    // -----------------------------------------------------------------------
     function escapeHtml(str) {
       if (!str) return '';
       return String(str)
@@ -760,16 +1611,35 @@
       };
     }
 
-    function refreshAll() {
-      loadInbox();
-      loadQueue();
-      loadMessages();
+    async function refreshAll() {
+      await Promise.all([
+        loadEmailAccounts(),
+        loadWhatsAppAccounts(),
+        loadInbox(),
+        loadQueue(),
+        loadMessages(),
+        loadWhatsAppMessages()
+      ]);
     }
 
-    document.getElementById('btn-refresh').addEventListener('click', refreshAll);
+    document.getElementById('btn-header-add-email').addEventListener('click', () => {
+      switchTab('pane-settings');
+      openEmailEditor(null);
+    });
+    document.getElementById('btn-header-add-wa').addEventListener('click', () => {
+      switchTab('pane-settings');
+      openWaEditor(null);
+    });
+    document.getElementById('btn-inbox-add-email').addEventListener('click', () => {
+      switchTab('pane-settings');
+      openEmailEditor(null);
+    });
+    document.getElementById('btn-wa-tab-connect').addEventListener('click', () => {
+      switchTab('pane-settings');
+      openWaEditor(null);
+    });
 
-    // Initial load
-    loadSettings();
+    document.getElementById('btn-refresh').addEventListener('click', refreshAll);
     refreshAll();
   </script>
 </body>

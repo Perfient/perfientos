@@ -469,5 +469,116 @@ class TestServerCore(unittest.TestCase):
         result_event = next(e["data"] for e in events if e.get("type") == "result")
         self.assertTrue(all(t["status"] == "done" for t in result_event["plan"]["tasks"]))
 
+    def test_chat_model_routing_defaults_to_chat_model_and_honors_selected_local_model(self):
+        """General chat uses CHAT_MODEL_NAME instead of Qwen Coder and honors selected local models."""
+        from pathlib import Path
+        from unittest.mock import patch
+        import server
+        from core.apps.manager import app_manager
+
+        chat_router = app_manager.get_app_module("chat")
+
+        # 1. General chat (and generic English words like 'error'/'test') must not use Qwen Coder
+        for text in ("Hi, what is the weather like?", "There was an error in my invoice test"):
+            req = server.ChatRequest(
+                prompt=text,
+                mode="chat",
+                frontier_model="user.my-local-agent-router",
+            )
+            plan = chat_router.orchestrate_prompt_and_context(req)
+            self.assertEqual(plan["mode"], "chat")
+            self.assertEqual(req.model, server.CHAT_MODEL_NAME)
+            self.assertNotEqual(req.model, server.QWEN_CODER_MODEL)
+
+        # 2. Explicit local model selection in dropdown (frontier_model) is honored
+        gemma_req = server.ChatRequest(
+            prompt="Hi, explain compound interest",
+            mode="chat",
+            frontier_model="Gemma-4-E4B-it-GGUF",
+        )
+        chat_router.orchestrate_prompt_and_context(gemma_req)
+        self.assertEqual(gemma_req.model, "Gemma-4-E4B-it-GGUF")
+
+        # 3. Coding prompts / mode='code' still route to Qwen Coder under Smart Router
+        code_req = server.ChatRequest(
+            prompt="Write a Python script to parse CSV",
+            mode="chat",
+            frontier_model="user.my-local-agent-router",
+        )
+        code_plan = chat_router.orchestrate_prompt_and_context(code_req)
+        self.assertEqual(code_plan["mode"], "code")
+        self.assertEqual(code_req.model, server.QWEN_CODER_MODEL)
+
+        # 4. Plain .txt/.md attachments stay in chat mode; .py triggers code mode
+        txt_req = server.ChatRequest(
+            prompt="Summarize this document",
+            mode="chat",
+            frontier_model="user.my-local-agent-router",
+            attachments=[server.ChatAttachment(name="notes.md", kind="text", mime_type="text/markdown", content="hello")],
+        )
+        txt_plan = chat_router.orchestrate_prompt_and_context(txt_req)
+        self.assertEqual(txt_plan["mode"], "chat")
+        self.assertEqual(txt_req.model, server.CHAT_MODEL_NAME)
+
+        py_req = server.ChatRequest(
+            prompt="Review this file",
+            mode="chat",
+            frontier_model="user.my-local-agent-router",
+            attachments=[server.ChatAttachment(name="app.py", kind="text", mime_type="text/x-python", content="print(1)")],
+        )
+        py_plan = chat_router.orchestrate_prompt_and_context(py_req)
+        self.assertEqual(py_plan["mode"], "code")
+        self.assertEqual(py_req.model, server.QWEN_CODER_MODEL)
+
+        # 5. _chat_impl forwards selected local model to llm_complete and reports it accurately
+        seen_models: list[str] = []
+
+        def _fake_llm_complete(system_prompt, messages, **kwargs):
+            seen_models.append(kwargs.get("model", ""))
+            return "Test reply"
+
+        gemma_req2 = server.ChatRequest(
+            prompt="Hello",
+            mode="chat",
+            frontier_model="Gemma-4-E4B-it-GGUF",
+        )
+        chat_router.orchestrate_prompt_and_context(gemma_req2)
+        with patch.object(server, "llm_complete", side_effect=_fake_llm_complete):
+            res = server._chat_impl(gemma_req2)
+        self.assertEqual(seen_models, ["Gemma-4-E4B-it-GGUF"])
+        self.assertEqual(res["model"], "Gemma-4-E4B-it-GGUF")
+
+        # 6. Stale project_path from Code Studio or attached non-code target_folder must not force code mode in chat
+        stale_req = server.ChatRequest(
+            prompt="Hi",
+            mode="chat",
+            agent="gaia",
+            project_path="Documents/Communication_Hub_KB",
+            frontier_model="user.my-local-agent-router",
+        )
+        stale_plan = chat_router.orchestrate_prompt_and_context(stale_req)
+        self.assertEqual(stale_plan["mode"], "chat")
+        self.assertEqual(stale_plan["intent"], "general_inquiry")
+        self.assertIsNone(stale_plan["target_folder"])
+        self.assertEqual(stale_req.model, server.CHAT_MODEL_NAME)
+
+        folder_chat_req = server.ChatRequest(
+            prompt="Summarize my emails",
+            mode="chat",
+            target_folder="Documents/Communication_Hub_KB",
+            frontier_model="user.my-local-agent-router",
+        )
+        folder_chat_plan = chat_router.orchestrate_prompt_and_context(folder_chat_req)
+        self.assertEqual(folder_chat_plan["mode"], "chat")
+        self.assertEqual(folder_chat_req.model, server.CHAT_MODEL_NAME)
+
+        # 7. chat.js includes both model and frontier_model, and only attaches codeProject.path in code mode
+        repo_root = Path(__file__).resolve().parent.parent
+        chat_js = (repo_root / "frontend" / "js" / "chat.js").read_text(encoding="utf-8")
+        self.assertIn("model: selectedModelChoice", chat_js)
+        self.assertIn("frontier_model: selectedModelChoice", chat_js)
+        self.assertIn("mode === 'code' && codeProject?.type === 'box'", chat_js)
+
+
 if __name__ == "__main__":
     unittest.main()

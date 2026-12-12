@@ -1,0 +1,24 @@
+id: whatsapp-gateway
+name: WhatsApp Messaging Gateway
+type: whatsapp
+description: Two-way WhatsApp connectivity via local private QR bridges (WAHA / Evolution API) or direct Meta WhatsApp Business Cloud API with human approval checkpoints.
+protocol: https
+endpoint: http://perfient_whatsapp_bridge:3000
+auth_type: credentials_vault
+capabilities:
+  - action: list_whatsapp_accounts
+    description: List configured WhatsApp accounts, connection modes, and unread counts
+    endpoint: /api/communication-hub/whatsapp/accounts
+    method: GET
+  - action: send_whatsapp
+    description: Send or queue an outbound WhatsApp message with PII scrubbing and human approval checks
+    endpoint: /api/communication-hub/whatsapp/send
+    method: POST
+  - action: read_whatsapp_messages
+    description: List, filter, and search inbound and outbound WhatsApp messages
+    endpoint: /api/communication-hub/whatsapp/messages
+    method: GET
+  - action: sync_whatsapp
+    description: Fetch recent messages from configured WhatsApp bridge account(s)
+    endpoint: /api/communication-hub/whatsapp/sync
+    method: POST

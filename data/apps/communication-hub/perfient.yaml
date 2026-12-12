@@ -1,7 +1,7 @@
 id: communication-hub
 name: Communication Hub
-version: 1.0.0
-description: Private on-premise email gateway for AI agents using Python aiosmtplib and Postfix with human-in-the-loop approval.
+version: 1.1.0
+description: Private on-premise multi-account email (SMTP/IMAP) and WhatsApp gateway for AI agents with human-in-the-loop approval.
 author: Perfient
 category: Communication
 runtime: python:3.12
@@ -10,7 +10,10 @@ tags:
   - email
   - communication
   - smtp
+  - imap
   - postfix
+  - whatsapp
+  - multi-account
   - notifications
 entrypoints:
   backend: backend/router.py:router

@@ -437,23 +437,38 @@ class AppManager:
 
 
 
-    def import_package_from_directory(self, source_dir: Path, force: bool = False, override_metadata: dict | None = None) -> AppPackageInfo:
+    def import_package_from_directory(
+        self,
+        source_dir: Path,
+        force: bool = False,
+        override_metadata: dict | None = None,
+        policy_overrides: dict | None = None,
+        fallback_name: str = "",
+    ) -> AppPackageInfo:
 
-        """Scan, validate, and install an app package from a directory."""
+        """Scan, detect/adapt if needed, validate, and install an app package from a directory."""
 
         if not source_dir.is_dir():
 
             raise ValueError(f"Source directory '{source_dir}' does not exist.")
 
-
+        from core.apps.detector import apply_policy_overrides, detect_project, synthesize_manifests
+        from core.apps.models import AppArchetype
 
         manifest_file = source_dir / "perfient.yaml"
+        detected_profile = None
 
         if not manifest_file.is_file():
-
-            raise ValueError("App package missing 'perfient.yaml'")
-
-
+            detected_profile = detect_project(source_dir, fallback_name=fallback_name)
+            if not detected_profile.compatible and not force:
+                reasons = "; ".join(detected_profile.compatibility_issues) or detected_profile.incompatibility_reason
+                raise ValueError(f"App is not compatible with Perfient architecture: {reasons}")
+            synthesize_manifests(
+                source_dir,
+                detected_profile,
+                override_metadata=override_metadata,
+                policy_overrides=policy_overrides,
+            )
 
         manifest_dict = yaml.safe_load(manifest_file.read_text(encoding="utf-8")) or {}
         if override_metadata:
@@ -465,9 +480,7 @@ class AppManager:
 
         manifest = AppManifest.model_validate(manifest_dict)
 
-
-
-        # 1. Run Security Hazard Scan
+        # 1. Run Security Hazard Scan BEFORE executing any build scripts
 
         scan_report = AppSecurityScanner.scan_package(source_dir)
 
@@ -477,13 +490,27 @@ class AppManager:
 
             raise PermissionError(f"Security hazard scanner rejected app '{manifest.id}': {hazards_desc}")
 
+        # 1b. For unbuilt Vite/React SPAs, compile static bundle inside sandboxed builder
+        if detected_profile and detected_profile.archetype == AppArchetype.VITE_SPA.value and detected_profile.needs_build:
+            from core.apps.builder import build_static_spa
 
+            build_res = build_static_spa(source_dir, detected_profile)
+            frontend_rel = f"{build_res.output_dir.strip('/')}/index.html"
+            manifest_dict.setdefault("entrypoints", {})["frontend"] = frontend_rel
+            manifest_file.write_text(yaml.safe_dump(manifest_dict, sort_keys=False), encoding="utf-8")
+            manifest = AppManifest.model_validate(manifest_dict)
 
         permissions_file = source_dir / "permissions.yaml"
 
         perm_data = yaml.safe_load(permissions_file.read_text(encoding="utf-8")) if permissions_file.is_file() else {}
 
         permissions = AppPermissions.model_validate(perm_data or {})
+        if policy_overrides:
+            permissions = apply_policy_overrides(permissions, policy_overrides)
+            permissions_file.write_text(
+                yaml.safe_dump(permissions.model_dump(exclude_none=True), sort_keys=False),
+                encoding="utf-8",
+            )
 
 
 
@@ -542,15 +569,19 @@ class AppManager:
 
 
         # 4. Trigger hot-reload of platform components
+        try:
+            from core.apps.security_gateway import invalidate_policy_cache
+
+            invalidate_policy_cache(manifest.id)
+        except Exception:
+            pass
 
         if manifest.id in self._mounted_routers or manifest.id in self._mounted_frontends:
-
             self.unmount_app_routes(manifest.id)
-
-            self.mount_app_routes(manifest.id, reload=True)
+        self.mount_app_routes(manifest.id, reload=True)
 
         self.reload_platform_integrations()
-        self.start_app_runtime(manifest.id)
+        self.start_app_runtime(manifest.id, background=True)
         try:
             from core.watchdog.service import watchdog_service
             from core.watchdog.schemas import EventCategory
@@ -750,35 +781,33 @@ class AppManager:
 
 
 
-    def import_package_from_zip(self, zip_path: Path, force: bool = False, archive_copy: bool = True, override_metadata: dict | None = None) -> AppPackageInfo:
+    def import_package_from_zip(
+        self,
+        zip_path: Path,
+        force: bool = False,
+        archive_copy: bool = True,
+        override_metadata: dict | None = None,
+        policy_overrides: dict | None = None,
+        fallback_name: str = "",
+    ) -> AppPackageInfo:
 
-        """Safely extract zip archive with Zip-Slip protection, then scan and install."""
+        """Safely extract zip archive with Zip-Slip & symlink protection, then scan and install."""
 
         if not zip_path.is_file():
 
             raise ValueError(f"Zip archive '{zip_path}' not found.")
 
-
-
         with tempfile.TemporaryDirectory(prefix="perfient_app_import_") as tmpdir:
 
+            from core.apps.github_import import safe_extract_zip
+
             tmp_path = Path(tmpdir)
-
-            with zipfile.ZipFile(zip_path, "r") as zf:
-
-                # Zip-Slip protection: ensure no entry extracts outside target directory
-
-                for member in zf.namelist():
-
-                    target = (tmp_path / member).resolve()
-
-                    if not str(target).startswith(str(tmp_path.resolve())):
-
-                        raise PermissionError(f"Malicious zip archive: entry '{member}' attempts path traversal!")
-
-                zf.extractall(tmp_path)
-
-
+            safe_extract_zip(
+                zip_path,
+                tmp_path,
+                max_uncompressed=500 * 1024 * 1024,
+                preserve_exec_bits=True,
+            )
 
             # Check if extracted files are inside a single root folder
 
@@ -792,9 +821,14 @@ class AppManager:
 
                 app_root = tmp_path
 
-
-
-            result = self.import_package_from_directory(app_root, force=force, override_metadata=override_metadata)
+            inferred_fallback = fallback_name or zip_path.stem
+            result = self.import_package_from_directory(
+                app_root,
+                force=force,
+                override_metadata=override_metadata,
+                policy_overrides=policy_overrides,
+                fallback_name=inferred_fallback,
+            )
 
 
 
@@ -833,62 +867,53 @@ class AppManager:
                         return candidate
             except Exception:
                 pass
-        for candidate_name in ["docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"]:
-            candidate = app_dir / candidate_name
-            if candidate.is_file():
-                return candidate
-        return None
+        from core.apps.container_runner import find_compose_file
 
-    def start_app_runtime(self, app_id: str | Path) -> bool:
-        """Start containerized runtime for an app if docker-compose specification is present."""
-        compose_file = self._get_app_compose_file(app_id)
-        if not compose_file:
-            return False
+        return find_compose_file(app_dir)
+
+    def start_app_runtime(self, app_id: str | Path, *, background: bool = False) -> bool:
+        """Start containerized runtime via native Docker SDK for compose or isolated container apps."""
         app_id_str = app_id.name if isinstance(app_id, Path) else str(app_id)
-        logger.info("Starting container runtime for app '%s' from %s", app_id_str, compose_file)
-        import subprocess
+        compose_file = self._get_app_compose_file(app_id)
+        app_info = self.get_app(app_id_str)
+        if not app_info:
+            return False
+
+        is_isolated = getattr(app_info.manifest, "trust_tier", "") == "isolated_container"
+        if not compose_file and not is_isolated:
+            return False
+
         try:
-            res = subprocess.run(
-                ["docker", "compose", "-f", str(compose_file), "up", "-d"],
-                cwd=str(compose_file.parent),
-                capture_output=True,
-                text=True,
-                timeout=60,
-            )
-            if res.returncode == 0:
-                logger.info("Successfully started runtime for app '%s'", app_id_str)
+            from core.apps.container_runner import container_app_runner
+
+            if background:
+                container_app_runner.start_app_async(
+                    app_id_str,
+                    Path(app_info.path),
+                    app_info.manifest,
+                    app_info.permissions,
+                )
                 return True
-            else:
-                logger.warning("Docker compose up for app '%s' exited with code %s: %s", app_id_str, res.returncode, res.stderr)
-                return False
+
+            res = container_app_runner.build_and_start_app(
+                app_id_str,
+                Path(app_info.path),
+                app_info.manifest,
+                app_info.permissions,
+            )
+            return bool(res.get("ok"))
         except Exception as exc:
-            logger.info("Docker compose runtime not launched for app '%s' (docker may be offline or not installed): %s", app_id_str, exc)
+            logger.info("Container runner skipped for app '%s': %s", app_id_str, exc)
             return False
 
     def stop_app_runtime(self, app_id: str | Path) -> bool:
-        """Stop containerized runtime for an app if docker-compose specification is present."""
-        compose_file = self._get_app_compose_file(app_id)
-        if not compose_file:
-            return False
+        """Stop containerized runtime for an app (single container or multi-service compose stack)."""
         app_id_str = app_id.name if isinstance(app_id, Path) else str(app_id)
-        logger.info("Stopping container runtime for app '%s' from %s", app_id_str, compose_file)
-        import subprocess
         try:
-            res = subprocess.run(
-                ["docker", "compose", "-f", str(compose_file), "down"],
-                cwd=str(compose_file.parent),
-                capture_output=True,
-                text=True,
-                timeout=30,
-            )
-            if res.returncode == 0:
-                logger.info("Successfully stopped runtime for app '%s'", app_id_str)
-                return True
-            else:
-                logger.warning("Docker compose down for app '%s' exited with code %s: %s", app_id_str, res.returncode, res.stderr)
-                return False
-        except Exception as exc:
-            logger.info("Docker compose runtime stop error for app '%s': %s", app_id_str, exc)
+            from core.apps.container_runner import container_app_runner
+
+            return container_app_runner.stop_container(app_id_str)
+        except Exception:
             return False
 
     def enable_app(self, app_id: str) -> bool:
@@ -896,6 +921,12 @@ class AppManager:
         with connect_chat_db() as conn:
 
             conn.execute("UPDATE installed_apps SET enabled = 1 WHERE id = ?", (app_id,))
+        try:
+            from core.apps.security_gateway import invalidate_policy_cache
+
+            invalidate_policy_cache(app_id)
+        except Exception:
+            pass
         self.start_app_runtime(app_id)
 
         self.reload_platform_integrations()
@@ -910,6 +941,14 @@ class AppManager:
         with connect_chat_db() as conn:
 
             conn.execute("UPDATE installed_apps SET enabled = 0 WHERE id = ?", (app_id,))
+        try:
+            from core.apps.ai_bridge import revoke_app_ai_token
+            from core.apps.security_gateway import invalidate_policy_cache
+
+            revoke_app_ai_token(app_id)
+            invalidate_policy_cache(app_id)
+        except Exception:
+            pass
 
         self.reload_platform_integrations()
 
@@ -919,6 +958,16 @@ class AppManager:
 
     def uninstall_app(self, app_id: str) -> bool:
         self.stop_app_runtime(app_id)
+        try:
+            from core.apps.ai_bridge import revoke_app_ai_token
+            from core.apps.container_runner import container_app_runner
+            from core.apps.secrets_store import delete_app_secrets
+
+            container_app_runner.remove_container(app_id)
+            revoke_app_ai_token(app_id)
+            delete_app_secrets(app_id)
+        except Exception:
+            pass
 
         target = self.apps_dir / app_id
 
@@ -931,12 +980,60 @@ class AppManager:
         with connect_chat_db() as conn:
 
             conn.execute("DELETE FROM installed_apps WHERE id = ?", (app_id,))
+        try:
+            from core.apps.security_gateway import invalidate_policy_cache
 
-
+            invalidate_policy_cache(app_id)
+        except Exception:
+            pass
 
         self.reload_platform_integrations()
 
         return True
+
+    def update_app_policy(self, app_id: str, policy_update: dict[str, Any]) -> AppPermissions:
+        """Update and persist RBAC, network egress, CSP, and AI bridge policy for an installed app."""
+        from core.apps.detector import apply_policy_overrides
+        from core.apps.security_gateway import invalidate_policy_cache
+
+        app_info = self.get_app(app_id)
+        if not app_info:
+            raise FileNotFoundError(f"App '{app_id}' not found.")
+
+        updated_perms = apply_policy_overrides(app_info.permissions, policy_update)
+        app_dir = Path(app_info.path)
+        if app_dir.is_dir():
+            (app_dir / "permissions.yaml").write_text(
+                yaml.safe_dump(updated_perms.model_dump(exclude_none=True), sort_keys=False),
+                encoding="utf-8",
+            )
+
+        with connect_chat_db() as conn:
+            conn.execute(
+                "UPDATE installed_apps SET permissions_json = ? WHERE id = ?",
+                (updated_perms.model_dump_json(), app_id),
+            )
+
+        invalidate_policy_cache(app_id)
+        try:
+            from core.watchdog.schemas import EventCategory
+            from core.watchdog.service import watchdog_service
+
+            watchdog_service.audit.log(
+                category=EventCategory.APP_LIFECYCLE,
+                action_attempted=f"Update security policy for app '{app_id}'",
+                app_id=app_id,
+                details={
+                    "access_mode": updated_perms.access.access_mode,
+                    "require_auth": updated_perms.access.require_auth,
+                    "outbound": updated_perms.network.outbound,
+                    "allowed_hosts": updated_perms.network.allowed_hosts,
+                    "ai_bridge_mode": updated_perms.ai_bridge_mode,
+                },
+            )
+        except Exception:
+            pass
+        return updated_perms
 
 
 
@@ -1172,6 +1269,8 @@ class AppManager:
 
     def _resolve_frontend_dir(self, app_dir: Path) -> Path | None:
         mdata = self._load_manifest_dict(app_dir)
+        if str(mdata.get("trust_tier") or "") == "isolated_container":
+            return None
         frontend_spec = (mdata.get("entrypoints") or {}).get("frontend")
         if isinstance(frontend_spec, str) and frontend_spec.strip():
             resolved = (app_dir / frontend_spec.strip()).resolve()
@@ -1182,8 +1281,11 @@ class AppManager:
                     return target_dir
             except ValueError:
                 pass
-        default_dir = app_dir / "frontend"
-        return default_dir if default_dir.is_dir() else None
+        for candidate in ("dist", "build", "frontend"):
+            cand_dir = app_dir / candidate
+            if (cand_dir / "index.html").is_file() or (candidate == "frontend" and cand_dir.is_dir()):
+                return cand_dir
+        return None
 
     def get_app_module(self, app_id: str | Path, reload: bool = False) -> Any | None:
         """Dynamically load and return the backend module for an installed app."""
@@ -1253,7 +1355,8 @@ class AppManager:
         except Exception as exc:
             logger.error("Failed to dynamically mount router for app '%s': %s", app_id_str, exc)
 
-        frontend_dir = self._resolve_frontend_dir(app_dir)
+        trust_tier = str(self._load_manifest_dict(app_dir).get("trust_tier") or "")
+        frontend_dir = None if trust_tier == "isolated_container" else self._resolve_frontend_dir(app_dir)
         if frontend_dir and hasattr(app, "mount"):
             try:
                 from starlette.staticfiles import StaticFiles
@@ -1261,11 +1364,18 @@ class AppManager:
                 mount_path = f"/apps/{app_id_str}"
                 if not any(getattr(r, "path", None) == mount_path for r in getattr(app, "routes", [])):
                     app.mount(mount_path, StaticFiles(directory=str(frontend_dir), html=True), name=f"app_{app_id_str.replace('-', '_')}_static")
+                    # Ensure generic /apps/{app_id} container proxy routes stay after static mounts
+                    if hasattr(app, "router") and hasattr(app.router, "routes"):
+                        proxy_paths = {"/apps/{app_id}", "/apps/{app_id}/{subpath:path}"}
+                        specific = [r for r in app.router.routes if getattr(r, "path", None) not in proxy_paths]
+                        trailing = [r for r in app.router.routes if getattr(r, "path", None) in proxy_paths]
+                        if trailing:
+                            app.router.routes[:] = specific + trailing
                     logger.info("Mounted static frontend assets for app '%s' at %s", app_id_str, mount_path)
                 self._mounted_frontends[app_id_str] = mount_path
                 mounted_any = True
             except Exception as static_exc:
-                logger.debug("Could not mount static frontend for app %s: %s", app_id_str, static_exc)
+                logger.warning("Could not mount static frontend for app %s: %s", app_id_str, static_exc)
 
         return mounted_any
 
@@ -1380,7 +1490,7 @@ class AppManager:
 
             import server
 
-            app = getattr(server, "app", None)
+            app = self._fastapi_app or getattr(server, "app", None)
 
             if app:
 

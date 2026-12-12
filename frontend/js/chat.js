@@ -62,6 +62,62 @@
 
 
 
+        let cachedChatsList = [];
+
+
+
+        const BASE_DOCUMENT_TITLE = document.title || 'PerfientOS — Private AI Platform';
+
+
+
+        function isChatViewActive() {
+            return document.getElementById('chat-view')?.classList.contains('active') === true;
+        }
+
+        function updateUnreadNotificationUI(chats = cachedChatsList) {
+            const list = Array.isArray(chats) ? chats : [];
+            const totalUnread = list.reduce((sum, item) => sum + Math.max(0, Number(item?.unread_count || 0)), 0);
+            const navBadge = document.getElementById('chat-unread-badge');
+            if (navBadge) {
+                navBadge.textContent = totalUnread > 99 ? '99+' : String(totalUnread);
+                navBadge.hidden = totalUnread === 0;
+            }
+            const chatBtn = document.getElementById('chat-btn');
+            if (chatBtn) {
+                chatBtn.setAttribute(
+                    'aria-label',
+                    totalUnread > 0 ? `Chat (${totalUnread} unread)` : 'Chat',
+                );
+                chatBtn.title = totalUnread > 0 ? `Chat (${totalUnread} unread)` : 'Chat';
+            }
+            document.title = totalUnread > 0 ? `(${totalUnread}) ${BASE_DOCUMENT_TITLE}` : BASE_DOCUMENT_TITLE;
+        }
+
+        async function markChatRead(chatId) {
+            if (!chatId) return;
+            cachedChatsList = cachedChatsList.map((item) =>
+                item?.id === chatId ? { ...item, unread_count: 0 } : item,
+            );
+            if (currentChat?.id === chatId) {
+                currentChat.unread_count = 0;
+            }
+            const row = Array.from(document.querySelectorAll('#chat-history-list .history-item')).find((el) =>
+                el.dataset.chatId === chatId,
+            );
+            if (row) {
+                row.classList.remove('has-unread');
+                row.querySelector('.history-unread-badge')?.remove();
+            }
+            updateUnreadNotificationUI(cachedChatsList);
+            try {
+                await fetch(`/api/chats/${encodeURIComponent(chatId)}/read`, { method: 'POST' });
+            } catch (_) {
+                // Non-fatal if offline or local-only chat
+            }
+        }
+
+
+
         let chatSaveQueue = Promise.resolve();
 
 
@@ -522,6 +578,9 @@
 
 
 
+            cachedChatsList = Array.isArray(chats) ? chats : [];
+            updateUnreadNotificationUI(cachedChatsList);
+
             const list = document.getElementById('chat-history-list');
 
 
@@ -530,7 +589,7 @@
 
 
 
-            const sorted = [...chats].sort((left, right) => right.updated_at - left.updated_at);
+            const sorted = [...cachedChatsList].sort((left, right) => right.updated_at - left.updated_at);
 
 
 
@@ -570,7 +629,15 @@
 
 
 
-                item.className = `history-item${currentChat?.id === chat.id ? ' active' : ''}`;
+                const unreadCount = Math.max(0, Number(chat.unread_count || 0));
+
+
+
+                item.className = `history-item${currentChat?.id === chat.id ? ' active' : ''}${unreadCount > 0 ? ' has-unread' : ''}`;
+
+
+
+                item.dataset.chatId = chat.id;
 
 
 
@@ -662,7 +729,23 @@
 
 
 
-                open.append(badge, titleSpan);
+                titleSpan.style.flex = '1';
+
+
+
+                titleSpan.style.minWidth = '0';
+
+
+
+                if (unreadCount > 0) {
+                    const unreadPill = document.createElement('span');
+                    unreadPill.className = 'history-unread-badge';
+                    unreadPill.textContent = unreadCount > 99 ? '99+' : String(unreadCount);
+                    unreadPill.title = `${unreadCount} unread message(s)`;
+                    open.append(badge, titleSpan, unreadPill);
+                } else {
+                    open.append(badge, titleSpan);
+                }
 
 
 
@@ -742,6 +825,37 @@
 
 
 
+        async function fetchServerChats(agentFilter) {
+            try {
+                let url = '/api/chats';
+                if (agentFilter && agentFilter !== '__all__') {
+                    url += `?agent=${encodeURIComponent(agentFilter)}`;
+                }
+                const response = await fetch(url);
+                if (!response.ok) return [];
+                const data = await response.json();
+                return Array.isArray(data.chats) ? data.chats : [];
+            } catch (_) {
+                return [];
+            }
+        }
+
+        function mergeChatsById(localChats, serverChats) {
+            const byId = new Map();
+            for (const c of (localChats || [])) {
+                if (c && c.id) byId.set(c.id, c);
+            }
+            for (const c of (serverChats || [])) {
+                if (!c || !c.id) continue;
+                const prev = byId.get(c.id);
+                if (!prev || Number(c.updated_at || 0) >= Number(prev.updated_at || 0)) {
+                    byId.set(c.id, prev ? { ...prev, ...c } : c);
+                }
+            }
+            return Array.from(byId.values()).sort((a, b) => Number(b.updated_at || 0) - Number(a.updated_at || 0));
+        }
+
+        window.refreshChatHistory = refreshHistory;
         async function refreshHistory() {
 
 
@@ -794,7 +908,8 @@
 
 
 
-                renderHistory(local);
+                const serverChats = await fetchServerChats(activeHistoryAgentFilter);
+                renderHistory(mergeChatsById(local, serverChats));
 
 
 
@@ -819,6 +934,14 @@
 
 
             renderHistory(data.chats || []);
+
+            if (isChatViewActive() && currentChat?.id) {
+                const activeMeta = (data.chats || []).find((c) => c.id === currentChat.id);
+                if (activeMeta && Number(activeMeta.unread_count || 0) > 0) {
+                    await loadChat(currentChat.id, { showView: false });
+                    await markChatRead(currentChat.id);
+                }
+            }
 
 
 
@@ -1116,6 +1239,12 @@
 
 
 
+        window.openChatById = async function(chatId) {
+            if (!chatId) return;
+            await refreshHistory().catch(() => {});
+            await loadChat(chatId, { showView: true });
+        };
+
         async function loadChat(chatId, { showView = true } = {}) {
 
             try {
@@ -1134,7 +1263,12 @@
 
                     currentChat = getLocalChats().find(chat => chat.id === chatId) || null;
 
-                    if (!currentChat) throw new Error('Chat not found on this device');
+                    if (!currentChat) {
+                        const response = await fetch(`/api/chats/${encodeURIComponent(chatId)}`);
+                        const data = await response.json();
+                        if (!response.ok) throw new Error(data.detail || 'Chat not found on this device');
+                        currentChat = data;
+                    }
 
                 }
 
@@ -1179,6 +1313,10 @@
                 renderConversation();
 
                 if (showView) setView('chat');
+
+                if (showView && Number(currentChat?.unread_count || 0) > 0) {
+                    await markChatRead(chatId);
+                }
 
             } catch (error) {
 
@@ -1227,7 +1365,8 @@
 
                 } else {
 
-                    chats = getLocalChats().sort((left, right) => right.updated_at - left.updated_at);
+                    const serverChats = await fetchServerChats();
+                    chats = mergeChatsById(getLocalChats(), serverChats);
 
                 }
 
@@ -1249,6 +1388,17 @@
 
 
 
+        window.onChatViewActivated = async function() {
+            await refreshHistory().catch(() => {});
+            if (currentChat?.id) {
+                const activeMeta = cachedChatsList.find((c) => c.id === currentChat.id);
+                if ((activeMeta && Number(activeMeta.unread_count || 0) > 0) || Number(currentChat.unread_count || 0) > 0) {
+                    await loadChat(currentChat.id, { showView: false });
+                    await markChatRead(currentChat.id);
+                }
+            }
+        };
+
         async function saveCurrentChat(chat) {
 
             if (!chat?.messages.length) return;
@@ -1258,6 +1408,11 @@
             const currentAgentId = chat.agent_id || selectedContextItems.find(i => i.type === 'agent')?.id || 'general';
 
             chat.agent_id = currentAgentId;
+
+            const lastMsg = chat.messages[chat.messages.length - 1];
+            const isAwayUnread = lastMsg?.role === 'assistant' && (!isChatViewActive() || currentChat?.id !== chat.id);
+            const unreadVal = isAwayUnread ? Math.max(1, Number(chat.unread_count || 0) + 1) : 0;
+            chat.unread_count = unreadVal;
 
             if (getSettings().syncChats) {
 
@@ -1275,7 +1430,9 @@
 
                         project: chat.project || '',
 
-                        agent_id: currentAgentId
+                        agent_id: currentAgentId,
+
+                        unread_count: unreadVal
 
                     })
 
@@ -1388,6 +1545,7 @@
 
 
                     saveLocalChats(getLocalChats().filter(chat => chat.id !== chatId));
+                    await fetch(`/api/chats/${encodeURIComponent(chatId)}`, { method: 'DELETE' }).catch(() => {});
 
 
 
@@ -5115,6 +5273,7 @@
 
 
 
+                const selectedModelChoice = document.getElementById('frontier-model-select')?.value || 'local';
                 const payload = {
 
 
@@ -5143,7 +5302,7 @@
 
 
 
-                    project_path: targetFolder || (codeProject?.type === 'box' ? codeProject.path : null),
+                    project_path: targetFolder || (mode === 'code' && codeProject?.type === 'box' ? codeProject.path : null),
 
 
 
@@ -5163,7 +5322,11 @@
 
 
 
-                    frontier_model: document.getElementById('frontier-model-select')?.value || 'local',
+                    model: selectedModelChoice,
+
+
+
+                    frontier_model: selectedModelChoice,
 
 
 
@@ -6795,6 +6958,21 @@
 
 
         document.getElementById('new-chat-btn').addEventListener('click', startNewChat);
+
+        window.updateUnreadNotificationUI = updateUnreadNotificationUI;
+        window.markChatRead = markChatRead;
+
+        setInterval(() => {
+            if (!document.hidden && getSettings().syncChats) {
+                refreshHistory().catch(() => {});
+            }
+        }, 15000);
+
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden && getSettings().syncChats) {
+                refreshHistory().catch(() => {});
+            }
+        });
 
 
 

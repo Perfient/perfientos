@@ -1,19 +1,23 @@
 id: imap-engine
 name: Inbound IMAP Email Engine
 type: imap
-description: Private on-premise IMAP ingestion engine for fetching, parsing, and indexing incoming emails without cloud sharing.
+description: Private on-premise multi-account IMAP ingestion engine for fetching, parsing, and indexing incoming emails without cloud sharing.
 protocol: imap
 endpoint: localhost
 port: 993
 tls: true
 auth_type: credentials_vault
 capabilities:
+  - action: list_email_accounts
+    description: List all configured email accounts, default status, and unread message counts
+    endpoint: /api/communication-hub/accounts
+    method: GET
   - action: sync_inbox
-    description: Connect to configured IMAP mailbox and fetch recent emails into private local storage
+    description: Connect to configured IMAP mailbox(es) and fetch recent emails into private local storage
     endpoint: /api/communication-hub/sync-inbox
     method: POST
   - action: read_inbox_emails
-    description: List, filter, and search locally archived received emails
+    description: List, filter, and search locally archived received emails across all or specific accounts
     endpoint: /api/communication-hub/inbox
     method: GET
   - action: get_inbox_email

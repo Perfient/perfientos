@@ -42,6 +42,21 @@ class SecurityStatus(str, Enum):
     BLOCKED = "blocked"
 
 
+class TrustTier(str, Enum):
+    STATIC_SANDBOX = "static_sandbox"
+    ISOLATED_CONTAINER = "isolated_container"
+    NATIVE_VERIFIED = "native_verified"
+
+
+class AppArchetype(str, Enum):
+    NATIVE_PERFIENT = "native_perfient"
+    STATIC_HTML = "static_html"
+    VITE_SPA = "vite_spa"
+    NODE_FULLSTACK = "node_fullstack"
+    PYTHON_WEB = "python_web"
+    DOCKER_APP = "docker_app"
+
+
 class SecurityScanReport(BaseModel):
     passed: bool
     status: SecurityStatus
@@ -72,6 +87,10 @@ class AppManifest(BaseModel):
     icon: str = "box"
     tags: list[str] = Field(default_factory=list)
     builtin: bool = False
+    archetype: str = "native_perfient"
+    trust_tier: str = "native_verified"
+    auto_adapted: bool = False
+    source_framework: str = ""
 
     @field_validator("id")
     @classmethod
@@ -96,12 +115,48 @@ class NetworkPermissions(BaseModel):
     allowed_hosts: list[str] = Field(default_factory=list)
 
 
+class AccessControlPolicy(BaseModel):
+    require_auth: bool = True
+    access_mode: str = "all_users"  # "all_users" | "admin_only" | "selected_users"
+    allowed_users: list[str] = Field(default_factory=list)
+    allowed_agents: list[str] = Field(default_factory=list)
+    csp_connect_src: list[str] = Field(default_factory=list)
+    csp_font_style_hosts: list[str] = Field(
+        default_factory=lambda: ["https://fonts.googleapis.com", "https://fonts.gstatic.com"]
+    )
+
+
 class AppPermissions(BaseModel):
     storage: StoragePermissions = Field(default_factory=StoragePermissions)
     models: ModelPermissions = Field(default_factory=ModelPermissions)
     network: NetworkPermissions = Field(default_factory=NetworkPermissions)
     tools: list[str] = Field(default_factory=list)
     human_approval_required: list[str] = Field(default_factory=list)
+    access: AccessControlPolicy = Field(default_factory=AccessControlPolicy)
+    env_vars_detected: list[str] = Field(default_factory=list)
+    ai_bridge_mode: str = "none"  # "none" | "local_only" | "cloud_sanitized"
+
+
+class DetectedAppProfile(BaseModel):
+    id: str
+    name: str
+    version: str = "1.0.0"
+    description: str = ""
+    archetype: str
+    trust_tier: str
+    source_framework: str = ""
+    has_perfient_yaml: bool = False
+    needs_build: bool = False
+    frontend_output_dir: str = "."
+    build_tool: str = ""
+    detected_env_vars: list[str] = Field(default_factory=list)
+    ai_sdk_imports: list[str] = Field(default_factory=list)
+    inferred_permissions: AppPermissions = Field(default_factory=AppPermissions)
+    notes: list[str] = Field(default_factory=list)
+    compatible: bool = True
+    compatibility_status: str = "compatible"
+    incompatibility_reason: str = ""
+    compatibility_issues: list[str] = Field(default_factory=list)
 
 
 class AppPackageInfo(BaseModel):
