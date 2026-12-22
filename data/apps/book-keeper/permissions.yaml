@@ -1,0 +1,54 @@
+storage:
+  read:
+    - /app-data/book-keeper
+    - /data/book-keeper/inbox
+    - /data/book-keeper/watch
+    - /data/Documents/BookKeeper
+  write:
+    - /app-data/book-keeper
+    - /data/book-keeper/vault
+    - /data/book-keeper/exports
+
+models:
+  chat:
+    - Qwen2.5-VL-7B-Instruct-GGUF
+  embeddings:
+    - nomic-embed-text-v1.5-GGUF
+
+network:
+  outbound: false
+  allowed_hosts:
+    - localhost
+    - 127.0.0.1
+    - book-keeper-postgres
+    - book-keeper-mustang
+    - book-keeper-ocr
+    - book-keeper-bank-worker
+    - book-keeper-doc-worker
+    - book-keeper-mcp
+    - lemonade
+    - ollama
+    - llama-cpp
+
+ai_bridge_mode: local_only
+
+tools:
+  - bookkeeper_list_mandanten
+  - bookkeeper_get_mandant_status
+  - bookkeeper_list_queue
+  - bookkeeper_list_documents
+  - bookkeeper_create_draft_entry
+  - bookkeeper_propose_prebooking
+  - bookkeeper_verify_gobd_chain
+  - list_files
+  - read_file
+  - sync_inbox
+  - read_inbox_emails
+  - get_inbox_email
+
+human_approval_required:
+  - approve_journal_entry
+  - reject_journal_entry
+  - lock_posting_batch_festschreibung
+  - create_reversal_entry
+  - export_datev_extf

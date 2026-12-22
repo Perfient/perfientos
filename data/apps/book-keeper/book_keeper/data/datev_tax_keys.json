@@ -1,0 +1,17 @@
+{
+  "0": {"label": "Steuerfrei / ohne Steuerschlüssel", "vat_rate": 0.0, "direction": "both", "reversal_key": "20", "ustva_kz": null},
+  "2": {"label": "Umsatzsteuer 7%", "vat_rate": 7.0, "direction": "output", "reversal_key": "22", "ustva_kz": "86"},
+  "3": {"label": "Umsatzsteuer 19%", "vat_rate": 19.0, "direction": "output", "reversal_key": "23", "ustva_kz": "81"},
+  "8": {"label": "Vorsteuer 7%", "vat_rate": 7.0, "direction": "input", "reversal_key": "28", "ustva_kz": "66"},
+  "9": {"label": "Vorsteuer 19%", "vat_rate": 19.0, "direction": "input", "reversal_key": "29", "ustva_kz": "66"},
+  "19": {"label": "Innergemeinschaftlicher Erwerb 19%", "vat_rate": 19.0, "direction": "input", "reversal_key": "29", "ustva_kz": "89"},
+  "40": {"label": "Steuerfreie Umsätze / Reverse Charge Ausgang", "vat_rate": 0.0, "direction": "output", "reversal_key": "20", "ustva_kz": "21"},
+  "94": {"label": "§ 13b UStG Reverse Charge 19% (VSt + USt)", "vat_rate": 19.0, "direction": "input_rc", "reversal_key": "294", "ustva_kz": "46"},
+  "95": {"label": "§ 13b UStG Reverse Charge 7%", "vat_rate": 7.0, "direction": "input_rc", "reversal_key": "295", "ustva_kz": "46"},
+  "20": {"label": "Generalumkehr (ohne Steuer)", "vat_rate": 0.0, "direction": "reversal", "reversal_key": "20", "ustva_kz": null},
+  "22": {"label": "Generalumkehr USt 7%", "vat_rate": 7.0, "direction": "reversal", "reversal_key": "22", "ustva_kz": "86"},
+  "23": {"label": "Generalumkehr USt 19%", "vat_rate": 19.0, "direction": "reversal", "reversal_key": "23", "ustva_kz": "81"},
+  "28": {"label": "Generalumkehr VSt 7%", "vat_rate": 7.0, "direction": "reversal", "reversal_key": "28", "ustva_kz": "66"},
+  "29": {"label": "Generalumkehr VSt 19%", "vat_rate": 19.0, "direction": "reversal", "reversal_key": "29", "ustva_kz": "66"},
+  "294": {"label": "Generalumkehr § 13b UStG 19%", "vat_rate": 19.0, "direction": "reversal", "reversal_key": "294", "ustva_kz": "46"}
+}

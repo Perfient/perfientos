@@ -1,0 +1,15 @@
+id: fints-banking
+name: FinTS 3.0 Bank Feed Adapter
+type: banking
+description: On-premise FinTS 3.0 (python-fints) connector retrieving bank statements with unmodified rawDocuments vaulted prior to CAMT v08 normalization.
+protocol: fints3
+auth_type: credentials_vault
+capabilities:
+  - action: list_bank_connections
+    description: List configured FinTS/EBICS connections with masked credentials
+    endpoint: /api/book-keeper/mandanten/{mandant_id}/bank/connections
+    method: GET
+  - action: sync_bank_feed
+    description: Trigger bank statement sync and archive raw payloads in GoBD vault
+    endpoint: /api/book-keeper/mandanten/{mandant_id}/bank/sync
+    method: POST

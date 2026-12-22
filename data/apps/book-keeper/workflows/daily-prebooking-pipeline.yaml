@@ -1,0 +1,38 @@
+id: daily-prebooking-pipeline
+name: Daily Pre-Booking & E-Invoice Triage Pipeline
+description: Reuses Communication Hub IMAP sync and File Manager watch folders to ingest incoming invoices, validate ZUGFeRD/XRechnung, run rules-first SKR03/SKR04 pre-booking, and route all drafts to the human approval queue (StBerG compliant).
+category: Finance
+enabled: true
+trigger_type: scheduled
+schedule: "0 6 * * *"
+event_trigger: ""
+initial_step: sync_comm_hub_inbox
+steps:
+  - id: sync_comm_hub_inbox
+    name: Sync Mandant Mailboxes via Communication Hub
+    type: tool
+    config:
+      tool: sync_inbox
+      limit: 50
+      continue_on_error: true
+    next_step: list_mandanten
+    retries: 1
+    timeout_seconds: 90
+
+  - id: list_mandanten
+    name: Enumerate Active Mandanten
+    type: tool
+    config:
+      tool: bookkeeper_list_mandanten
+    next_step: check_gobd_chain
+    retries: 0
+    timeout_seconds: 30
+
+  - id: check_gobd_chain
+    name: Verify GoBD SHA-256 Hash Chains
+    type: tool
+    config:
+      tool: bookkeeper_verify_gobd_chain
+    next_step: null
+    retries: 0
+    timeout_seconds: 30

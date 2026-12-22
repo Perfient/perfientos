@@ -1,0 +1,10 @@
+id: world-clock
+name: "World Clock"
+version: 0.1.0
+description: "Create an app to display time across different cities in the world."
+author: Perfient User
+category: "Productivity"
+icon: "Clock"
+entrypoints:
+  frontend: frontend/index.html
+  backend: backend/router.py

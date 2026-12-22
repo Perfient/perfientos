@@ -1,0 +1,195 @@
+# Perfient Book Keeper — Offline On-Premise Docker Compose Stack for Perfient Box
+# Architecture:
+# - All internal services run on `bookkeeper-internal` (internal: true — zero internet egress).
+# - `book-keeper-api` and `book-keeper-doc-worker` join `perfient-apps` only to talk to local
+#   PerfientOS services (Lemonade/Ollama local LLM, Communication Hub, File Manager).
+# - Based on Speicherstadt/haben workflow patterns, scka-de/german-accounting SKR/MCC metadata,
+#   Mustangproject (Apache-2.0), FinTS 3.0, EBICS, and ISO 20022 CAMT v08.
+
+services:
+  book-keeper-postgres:
+    image: postgres:16-alpine
+    container_name: book_keeper_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${BOOKKEEPER_PG_DB:-bookkeeper}
+      POSTGRES_USER: ${BOOKKEEPER_PG_USER:-bookkeeper_admin}
+      POSTGRES_PASSWORD: ${BOOKKEEPER_PG_PASSWORD:-CHANGE_ME_LOCAL_DEV}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - bookkeeper_pgdata:/var/lib/postgresql/data
+      - ./db/postgres:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${BOOKKEEPER_PG_USER:-bookkeeper_admin} -d ${BOOKKEEPER_PG_DB:-bookkeeper}"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    networks:
+      - bookkeeper-internal
+
+  book-keeper-mustang:
+    build:
+      context: .
+      dockerfile: services/mustang/Dockerfile
+    container_name: book_keeper_mustang
+    restart: unless-stopped
+    environment:
+      BOOKKEEPER_OFFLINE_ONLY: "1"
+      MUSTANG_PORT: "8085"
+    expose:
+      - "8085"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8085/health >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - bookkeeper-internal
+
+  book-keeper-api:
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
+    container_name: book_keeper_api
+    restart: unless-stopped
+    environment:
+      BOOKKEEPER_OFFLINE_ONLY: "1"
+      BOOKKEEPER_CLOUD_LLM_DISABLED: "1"
+      BOOKKEEPER_DB_URL: postgresql://${BOOKKEEPER_PG_USER:-bookkeeper_admin}:${BOOKKEEPER_PG_PASSWORD:-CHANGE_ME_LOCAL_DEV}@book-keeper-postgres:5432/${BOOKKEEPER_PG_DB:-bookkeeper}
+      BOOKKEEPER_DATA_DIR: /vault/state
+      BOOKKEEPER_VAULT_ROOT: /vault
+      BOOKKEEPER_WATCH_ROOT: /watch
+      BOOKKEEPER_EXPORT_ROOT: /exports
+      BOOKKEEPER_MUSTANG_URL: http://book-keeper-mustang:8085
+      BOOKKEEPER_LOCAL_LLM_URL: ${BOOKKEEPER_LOCAL_LLM_URL:-http://lemonade:13305/v1/chat/completions}
+      BOOKKEEPER_LOCAL_LLM_MODEL: ${BOOKKEEPER_LOCAL_LLM_MODEL:-Qwen2.5-VL-7B-Instruct-GGUF}
+      BOOKKEEPER_TPM_ENABLED: ${BOOKKEEPER_TPM_ENABLED:-0}
+      BOOKKEEPER_TPM_HANDLE: ${BOOKKEEPER_TPM_HANDLE:-0x81000001}
+    volumes:
+      - bookkeeper_vault:/vault
+      - bookkeeper_watch:/watch
+      - bookkeeper_exports:/exports
+    expose:
+      - "8088"
+    depends_on:
+      book-keeper-postgres:
+        condition: service_healthy
+      book-keeper-mustang:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8088/health', timeout=3)\""]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - bookkeeper-internal
+      - perfient-apps
+
+  book-keeper-bank-worker:
+    build:
+      context: .
+      dockerfile: services/bank-worker/Dockerfile
+    container_name: book_keeper_bank_worker
+    restart: unless-stopped
+    environment:
+      BOOKKEEPER_OFFLINE_ONLY: "1"
+      BOOKKEEPER_CLOUD_LLM_DISABLED: "1"
+      BOOKKEEPER_DB_URL: postgresql://${BOOKKEEPER_PG_USER:-bookkeeper_admin}:${BOOKKEEPER_PG_PASSWORD:-CHANGE_ME_LOCAL_DEV}@book-keeper-postgres:5432/${BOOKKEEPER_PG_DB:-bookkeeper}
+      BOOKKEEPER_DATA_DIR: /vault/state
+      BOOKKEEPER_VAULT_ROOT: /vault
+      BOOKKEEPER_WATCH_ROOT: /watch/bank
+      BOOKKEEPER_BANK_POLL_SECONDS: "300"
+    volumes:
+      - bookkeeper_vault:/vault
+      - bookkeeper_watch:/watch
+    depends_on:
+      book-keeper-postgres:
+        condition: service_healthy
+    networks:
+      - bookkeeper-internal
+
+  book-keeper-doc-worker:
+    build:
+      context: .
+      dockerfile: services/doc-worker/Dockerfile
+    container_name: book_keeper_doc_worker
+    restart: unless-stopped
+    environment:
+      BOOKKEEPER_OFFLINE_ONLY: "1"
+      BOOKKEEPER_CLOUD_LLM_DISABLED: "1"
+      BOOKKEEPER_DB_URL: postgresql://${BOOKKEEPER_PG_USER:-bookkeeper_admin}:${BOOKKEEPER_PG_PASSWORD:-CHANGE_ME_LOCAL_DEV}@book-keeper-postgres:5432/${BOOKKEEPER_PG_DB:-bookkeeper}
+      BOOKKEEPER_DATA_DIR: /vault/state
+      BOOKKEEPER_VAULT_ROOT: /vault
+      BOOKKEEPER_WATCH_ROOT: /watch/documents
+      BOOKKEEPER_MUSTANG_URL: http://book-keeper-mustang:8085
+      BOOKKEEPER_LOCAL_LLM_URL: ${BOOKKEEPER_LOCAL_LLM_URL:-http://lemonade:13305/v1/chat/completions}
+      BOOKKEEPER_LOCAL_LLM_MODEL: ${BOOKKEEPER_LOCAL_LLM_MODEL:-Qwen2.5-VL-7B-Instruct-GGUF}
+      BOOKKEEPER_DOC_POLL_SECONDS: "30"
+    volumes:
+      - bookkeeper_vault:/vault
+      - bookkeeper_watch:/watch
+    depends_on:
+      book-keeper-postgres:
+        condition: service_healthy
+      book-keeper-mustang:
+        condition: service_started
+    networks:
+      - bookkeeper-internal
+      - perfient-apps
+
+  book-keeper-mcp:
+    build:
+      context: .
+      dockerfile: services/mcp/Dockerfile
+    container_name: book_keeper_mcp
+    restart: unless-stopped
+    environment:
+      BOOKKEEPER_OFFLINE_ONLY: "1"
+      BOOKKEEPER_CLOUD_LLM_DISABLED: "1"
+      BOOKKEEPER_DB_URL: postgresql://${BOOKKEEPER_PG_USER:-bookkeeper_admin}:${BOOKKEEPER_PG_PASSWORD:-CHANGE_ME_LOCAL_DEV}@book-keeper-postgres:5432/${BOOKKEEPER_PG_DB:-bookkeeper}
+      BOOKKEEPER_DATA_DIR: /vault/state
+      BOOKKEEPER_VAULT_ROOT: /vault
+      MCP_PORT: "8765"
+    volumes:
+      - bookkeeper_vault:/vault:ro
+    expose:
+      - "8765"
+    depends_on:
+      book-keeper-postgres:
+        condition: service_healthy
+    networks:
+      - bookkeeper-internal
+      - perfient-apps
+
+  # Optional offline ELSTER/ERiC worker (enable with `--profile elster` when local ERiC libs are staged)
+  book-keeper-elster-worker:
+    profiles: [elster]
+    image: python:3.12-slim
+    container_name: book_keeper_elster_worker
+    restart: unless-stopped
+    environment:
+      BOOKKEEPER_OFFLINE_ONLY: "1"
+      BOOKKEEPER_EXPORT_ROOT: /exports
+      ELSTER_TEST_MODE: "1"
+    volumes:
+      - bookkeeper_exports:/exports
+    command: ["python", "-c", "import time; print('ELSTER/ERiC offline worker standing by for advisor-signed UStVA XML'); time.sleep(10**9)"]
+    networks:
+      - bookkeeper-internal
+
+volumes:
+  bookkeeper_pgdata:
+  bookkeeper_vault:
+  bookkeeper_watch:
+  bookkeeper_exports:
+
+networks:
+  bookkeeper-internal:
+    name: bookkeeper-internal
+    internal: true
+  perfient-apps:
+    external: true
+    name: perfient-apps

@@ -1,0 +1,17 @@
+id: mustang-einvoice
+name: Mustangproject Offline E-Invoice Validator
+type: api
+description: Internal Apache-2.0 Mustangproject service validating ZUGFeRD, Factur-X, and XRechnung against EN 16931 and German BR-DE rules with zero internet access.
+protocol: http
+endpoint: book-keeper-mustang
+port: 8085
+tls: false
+capabilities:
+  - action: health
+    description: Check offline Mustangproject CLI service availability
+    endpoint: /health
+    method: GET
+  - action: validate
+    description: Validate PDF/XML e-invoice and extract embedded XML
+    endpoint: /validate
+    method: POST

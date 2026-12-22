@@ -275,8 +275,11 @@
             triggerProjectPreProcessing(activeProject, localProjectHandle);
         }
 
-        // Render hierarchical tree in sidebar
+        // Render hierarchical tree in sidebar & IDE workspace explorer
         await renderRecentProjectsTree();
+        if (typeof refreshWorkspaceTree === 'function') {
+            await refreshWorkspaceTree();
+        }
 
         // Open chat if requested or open first chat
         if (targetChatId) {
@@ -917,12 +920,18 @@
         return bubble;
     }
 
+    function cleanParsedPathOrCmd(raw) {
+        return (raw || '').trim().replace(/^[*_`'"\s]+|[*_`'"\s]+$/g, '').trim();
+    }
+
     function parseCodeResponse(text) {
         const filePattern = /(?:^|\n)(?:\*\*|##\s*)?PERFIENT_FILE:?\*?\*?\s*`?([^\r\n`]+)`?\r?\n```[^\r\n]*\r?\n([\s\S]*?)\r?\n```/g;
-        const edits = [...text.matchAll(filePattern)].map(m => ({ path: m[1].trim(), content: m[2] }));
+        const edits = [...text.matchAll(filePattern)]
+            .map(m => ({ path: cleanParsedPathOrCmd(m[1]).replace(/\\/g, '/'), content: m[2] }))
+            .filter(e => e.path);
 
         const cmdPattern = /(?:^|\n)(?:\*\*|##\s*)?PERFIENT_COMMAND:?\*?\*?\s*`?([^\r\n`]+)`?/g;
-        const commands = [...text.matchAll(cmdPattern)].map(m => m[1].trim()).filter(Boolean);
+        const commands = [...text.matchAll(cmdPattern)].map(m => cleanParsedPathOrCmd(m[1])).filter(Boolean);
 
         let prose = text.replace(filePattern, '').replace(cmdPattern, '').trim();
         return { edits, commands, prose };
@@ -961,6 +970,12 @@
                 const data = await res.json();
                 if (!res.ok) throw new Error(data.detail || 'Could not apply file changes');
                 appendCodeBubble('assistant', `✅ Applied ${data.written.length} file change(s) directly to Storage project **${activeProject.name}**:\n${data.written.map(p => `• \`${p}\``).join('\n')}`, [], null, Date.now());
+                if (typeof refreshWorkspaceTree === 'function') {
+                    await refreshWorkspaceTree();
+                }
+                if (typeof reloadOpenTabsAfterApply === 'function') {
+                    await reloadOpenTabsAfterApply(data.written);
+                }
             }
         } catch (err) {
             alert(`File apply error: ${err.message}`);
@@ -1329,7 +1344,9 @@
                         continue;
                     }
 
-                    if (event.type === 'error') {
+                    if (event.type === 'plan' && event.plan) {
+                        renderAgentPlanBanner(event.plan);
+                    } else if (event.type === 'error') {
                         statusEl?.remove();
                         if (streamBubble) streamBubble.remove();
                         appendCodeBubble('assistant', event.message || 'An error occurred during code generation.', [], null, Date.now());
@@ -1658,6 +1675,556 @@
                 menu.classList.add('hidden');
             }
         });
+
+        initAntigravityIdeWorkbench();
+    }
+
+    // =========================================================================
+    // Antigravity-Style IDE Workbench: Explorer, Editor, Preview, & Builder
+    // =========================================================================
+    const openEditorTabs = new Map(); // path -> { path, content, savedContent, language, dirty }
+    let activeEditorTabPath = null;
+    const expandedExplorerDirs = new Set();
+
+    function getActiveBoxWorkspacePath() {
+        if (!activeProject) return 'apps';
+        if (activeProject.type === 'local') return null;
+        return activeProject.path || getProjectId(activeProject) || '.';
+    }
+
+    function renderAgentPlanBanner(plan) {
+        const banner = document.getElementById('code-agent-plan-banner');
+        const stepsEl = document.getElementById('code-agent-plan-steps');
+        const statusEl = document.getElementById('code-agent-plan-status');
+        if (!banner || !stepsEl) return;
+        const tasks = Array.isArray(plan?.tasks) ? plan.tasks : [];
+        if (!tasks.length) {
+            banner.classList.add('hidden');
+            return;
+        }
+        banner.classList.remove('hidden');
+        stepsEl.replaceChildren();
+        let allDone = true;
+        for (const t of tasks) {
+            const li = document.createElement('li');
+            const st = t.status || 'pending';
+            li.className = st;
+            const icon = st === 'done' ? '✓' : (st === 'running' ? '⏳' : '○');
+            li.textContent = `${icon} ${t.label || t.title || t.stage || 'Step'}`;
+            stepsEl.appendChild(li);
+            if (st !== 'done') allDone = false;
+        }
+        if (statusEl) {
+            statusEl.textContent = allDone ? 'Complete' : (plan.intent_label || 'Running…');
+        }
+    }
+
+    function updateRootPillsUI(projectPath) {
+        const pills = document.querySelectorAll('#code-root-pills .code-root-pill');
+        const norm = (projectPath || '.').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+        pills.forEach(btn => {
+            const root = btn.getAttribute('data-root');
+            const isMatch = root === '.' ? (norm === '.' || norm === '' || norm === 'data') : (norm === root || norm.startsWith(`${root}/`));
+            btn.classList.toggle('active', isMatch);
+        });
+    }
+
+    async function openPerfientRootFolder(rootPath, displayName) {
+        const clean = (rootPath || '.').trim();
+        const label = displayName || (clean === '.' ? 'PerfientOS data/' : `data/${clean}`);
+        const proj = {
+            id: clean,
+            name: label,
+            path: clean,
+            type: 'box',
+            permissions: { write: true, execute: true }
+        };
+        await saveUserProject(proj);
+        await switchActiveProject(proj);
+        await refreshWorkspaceTree();
+    }
+
+    async function refreshWorkspaceTree(searchQuery = '') {
+        const treeEl = document.getElementById('code-file-tree');
+        const rootLabel = document.getElementById('code-explorer-root-label');
+        if (!treeEl) return;
+
+        const wsPath = getActiveBoxWorkspacePath();
+        if (wsPath === null) {
+            if (rootLabel) rootLabel.textContent = `LOCAL: ${activeProject?.name || ''}`;
+            treeEl.innerHTML = '<div class="code-tree-empty">Local device folder attached. Use AI chat or + to attach files, or click a PerfientOS folder above (Apps, Agents, Workflows, Skills) to browse <code>data/</code>.</div>';
+            return;
+        }
+
+        if (rootLabel) rootLabel.textContent = wsPath === '.' ? 'DATA/' : wsPath.toUpperCase();
+        updateRootPillsUI(wsPath);
+
+        if (searchQuery && searchQuery.trim()) {
+            try {
+                const res = await fetch(`/api/code/workspace/search?project_path=${encodeURIComponent(wsPath)}&query=${encodeURIComponent(searchQuery.trim())}`);
+                const data = await res.json();
+                treeEl.replaceChildren();
+                const matches = data.matches || [];
+                if (!matches.length) {
+                    treeEl.innerHTML = '<div class="code-tree-empty">No matching files or symbols.</div>';
+                    return;
+                }
+                for (const m of matches) {
+                    const row = document.createElement('div');
+                    row.className = 'code-tree-row';
+                    row.title = `${m.path}:${m.line}`;
+                    row.innerHTML = `<span>🔎</span><span class="code-tree-row-name">${escapeHtml(m.path)}</span><small style="opacity:0.65">:${m.line}</small>`;
+                    row.addEventListener('click', () => openWorkspaceFile(m.path));
+                    treeEl.appendChild(row);
+                }
+            } catch (err) {
+                treeEl.innerHTML = `<div class="code-tree-empty">Search error: ${escapeHtml(err.message)}</div>`;
+            }
+            return;
+        }
+
+        try {
+            const res = await fetch(`/api/code/workspace/tree?project_path=${encodeURIComponent(wsPath)}&depth=4`);
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.detail || 'Could not load directory tree');
+            treeEl.replaceChildren();
+            const entries = data.entries || [];
+            if (!entries.length) {
+                treeEl.innerHTML = '<div class="code-tree-empty">Empty folder. Click +📄 or ✨ New… to create files.</div>';
+                return;
+            }
+            renderTreeNodes(treeEl, entries, 0, wsPath);
+        } catch (err) {
+            treeEl.innerHTML = `<div class="code-tree-empty">Explorer error: ${escapeHtml(err.message)}</div>`;
+        }
+    }
+
+    function renderTreeNodes(container, nodes, depth, wsPath) {
+        for (const node of nodes) {
+            const row = document.createElement('div');
+            row.className = `code-tree-row${activeEditorTabPath === node.path ? ' active' : ''}`;
+            row.style.paddingLeft = `${8 + depth * 14}px`;
+            row.title = node.path;
+
+            if (node.kind === 'dir') {
+                const isOpen = expandedExplorerDirs.has(node.path) || depth === 0;
+                const chevron = isOpen ? '▾' : '▸';
+                row.innerHTML = `<span>${chevron} 📁</span><span class="code-tree-row-name">${escapeHtml(node.name)}</span>`;
+                row.addEventListener('click', () => {
+                    if (expandedExplorerDirs.has(node.path)) {
+                        expandedExplorerDirs.delete(node.path);
+                    } else {
+                        expandedExplorerDirs.add(node.path);
+                    }
+                    refreshWorkspaceTree();
+                });
+                container.appendChild(row);
+                if (isOpen && Array.isArray(node.children) && node.children.length) {
+                    renderTreeNodes(container, node.children, depth + 1, wsPath);
+                }
+            } else {
+                const icon = node.name.endsWith('.py') ? '🐍' : (node.name.endsWith('.html') ? '🌐' : (node.name.endsWith('.yaml') || node.name.endsWith('.yml') ? '⚙️' : (node.name.endsWith('.md') ? '📝' : '📄')));
+                row.innerHTML = `<span>${icon}</span><span class="code-tree-row-name">${escapeHtml(node.name)}</span><button type="button" class="code-tree-del-btn" title="Delete ${escapeHtml(node.path)}">×</button>`;
+                row.querySelector('.code-tree-del-btn').addEventListener('click', async (e) => {
+                    e.stopPropagation();
+                    if (!confirm(`Delete ${node.path}?`)) return;
+                    const delRes = await fetch(`/api/code/workspace/item?project_path=${encodeURIComponent(wsPath)}&path=${encodeURIComponent(node.path)}`, { method: 'DELETE' });
+                    if (delRes.ok) {
+                        openEditorTabs.delete(node.path);
+                        if (activeEditorTabPath === node.path) {
+                            activeEditorTabPath = openEditorTabs.keys().next().value || null;
+                        }
+                        renderEditorTabs();
+                        await refreshWorkspaceTree();
+                    }
+                });
+                row.addEventListener('click', () => openWorkspaceFile(node.path));
+                container.appendChild(row);
+            }
+        }
+    }
+
+    async function openWorkspaceFile(relPath) {
+        const wsPath = getActiveBoxWorkspacePath();
+        if (wsPath === null) return;
+        try {
+            const res = await fetch(`/api/code/workspace/file?project_path=${encodeURIComponent(wsPath)}&path=${encodeURIComponent(relPath)}`);
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.detail || 'Could not open file');
+            openEditorTabs.set(relPath, {
+                path: relPath,
+                content: data.content || '',
+                savedContent: data.content || '',
+                language: data.language || 'Text',
+                dirty: false
+            });
+            activeEditorTabPath = relPath;
+            hideAppPreviewSurface();
+            renderEditorTabs();
+            refreshWorkspaceTree(document.getElementById('code-explorer-search')?.value || '');
+        } catch (err) {
+            alert(`Open file failed: ${err.message}`);
+        }
+    }
+
+    async function reloadOpenTabsAfterApply(writtenPaths) {
+        if (!Array.isArray(writtenPaths) || !writtenPaths.length) return;
+        for (const p of writtenPaths) {
+            if (openEditorTabs.has(p)) {
+                await openWorkspaceFile(p);
+            }
+        }
+        if (!activeEditorTabPath) {
+            await openWorkspaceFile(writtenPaths[0]);
+        }
+    }
+
+    function updateEditorGutter(text) {
+        const gutter = document.getElementById('code-editor-gutter');
+        if (!gutter) return;
+        const lines = Math.max(1, (text || '').split('\n').length);
+        let nums = '';
+        for (let i = 1; i <= lines; i++) nums += (i === lines ? `${i}` : `${i}\n`);
+        gutter.textContent = nums;
+    }
+
+    function renderEditorTabs() {
+        const tabsEl = document.getElementById('code-editor-tabs');
+        const emptyEl = document.getElementById('code-editor-empty');
+        const surfaceEl = document.getElementById('code-editor-surface');
+        const textarea = document.getElementById('code-editor-textarea');
+        const breadcrumb = document.getElementById('code-editor-breadcrumb');
+        const saveBtn = document.getElementById('code-save-file-btn');
+        const statusEl = document.getElementById('code-editor-status');
+        if (!tabsEl) return;
+
+        tabsEl.replaceChildren();
+        for (const [p, tab] of openEditorTabs.entries()) {
+            const btn = document.createElement('div');
+            btn.className = `code-editor-tab${p === activeEditorTabPath ? ' active' : ''}`;
+            const label = p.split('/').pop();
+            btn.innerHTML = `<span>${escapeHtml(label)}${tab.dirty ? ' •' : ''}</span><button type="button" class="code-editor-tab-close" title="Close">×</button>`;
+            btn.addEventListener('click', () => {
+                activeEditorTabPath = p;
+                hideAppPreviewSurface();
+                renderEditorTabs();
+            });
+            btn.querySelector('.code-editor-tab-close').addEventListener('click', (e) => {
+                e.stopPropagation();
+                openEditorTabs.delete(p);
+                if (activeEditorTabPath === p) {
+                    activeEditorTabPath = openEditorTabs.keys().next().value || null;
+                }
+                renderEditorTabs();
+            });
+            tabsEl.appendChild(btn);
+        }
+
+        const activeTab = activeEditorTabPath ? openEditorTabs.get(activeEditorTabPath) : null;
+        if (!activeTab) {
+            emptyEl?.classList.remove('hidden');
+            surfaceEl?.classList.add('hidden');
+            if (breadcrumb) breadcrumb.textContent = 'No file open — click a file in Explorer or scaffold a new PerfientOS App, Agent, or Workflow';
+            if (saveBtn) saveBtn.disabled = true;
+            if (statusEl) statusEl.textContent = '';
+            return;
+        }
+
+        emptyEl?.classList.add('hidden');
+        surfaceEl?.classList.remove('hidden');
+        if (textarea && textarea.value !== activeTab.content) {
+            textarea.value = activeTab.content;
+        }
+        updateEditorGutter(activeTab.content);
+        const wsPath = getActiveBoxWorkspacePath() || '.';
+        if (breadcrumb) breadcrumb.textContent = `${wsPath}/${activeTab.path}  •  ${activeTab.language}  •  ${activeTab.content.split('\n').length} lines`;
+        if (saveBtn) saveBtn.disabled = !activeTab.dirty;
+        if (statusEl) statusEl.textContent = activeTab.dirty ? 'Unsaved' : 'Saved';
+    }
+
+    async function saveActiveEditorFile() {
+        const activeTab = activeEditorTabPath ? openEditorTabs.get(activeEditorTabPath) : null;
+        const wsPath = getActiveBoxWorkspacePath();
+        if (!activeTab || wsPath === null) return;
+        const saveBtn = document.getElementById('code-save-file-btn');
+        const statusEl = document.getElementById('code-editor-status');
+        if (statusEl) statusEl.textContent = 'Saving…';
+        try {
+            const res = await fetch('/api/code/workspace/file', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    project_path: wsPath,
+                    path: activeTab.path,
+                    content: activeTab.content
+                })
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.detail || 'Save failed');
+            activeTab.savedContent = activeTab.content;
+            activeTab.dirty = false;
+            if (saveBtn) saveBtn.disabled = true;
+            if (statusEl) statusEl.textContent = 'Saved';
+            renderEditorTabs();
+            await refreshWorkspaceTree();
+        } catch (err) {
+            if (statusEl) statusEl.textContent = 'Save error';
+            alert(`Could not save file: ${err.message}`);
+        }
+    }
+
+    function hideAppPreviewSurface() {
+        document.getElementById('code-preview-surface')?.classList.add('hidden');
+    }
+
+    async function toggleAppPreview() {
+        const previewSurface = document.getElementById('code-preview-surface');
+        const iframe = document.getElementById('code-preview-iframe');
+        const urlLabel = document.getElementById('code-preview-url-label');
+        if (!previewSurface || !iframe) return;
+
+        if (!previewSurface.classList.contains('hidden')) {
+            previewSurface.classList.add('hidden');
+            renderEditorTabs();
+            return;
+        }
+
+        const wsPath = getActiveBoxWorkspacePath() || '';
+        const norm = wsPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+        let previewPath = null;
+        let appId = null;
+
+        if (norm.startsWith('apps/')) {
+            appId = norm.split('/')[1];
+        } else if (activeEditorTabPath && activeEditorTabPath.endsWith('.html')) {
+            previewPath = activeEditorTabPath;
+        }
+
+        document.getElementById('code-editor-empty')?.classList.add('hidden');
+        document.getElementById('code-editor-surface')?.classList.add('hidden');
+        previewSurface.classList.remove('hidden');
+
+        if (appId) {
+            // Try reading frontend/index.html directly into srcdoc first so unmounted drafts also preview live
+            try {
+                const fileRes = await fetch(`/api/code/workspace/file?project_path=${encodeURIComponent(wsPath)}&path=${encodeURIComponent('frontend/index.html')}`);
+                if (fileRes.ok) {
+                    const fileData = await fileRes.json();
+                    iframe.removeAttribute('src');
+                    iframe.srcdoc = fileData.content || '';
+                    if (urlLabel) urlLabel.textContent = `Live Preview: data/apps/${appId}/frontend/index.html`;
+                    return;
+                }
+            } catch (_) {}
+            iframe.removeAttribute('srcdoc');
+            iframe.src = `/apps/${encodeURIComponent(appId)}/`;
+            if (urlLabel) urlLabel.textContent = `Mounted Preview: /apps/${appId}/`;
+        } else if (previewPath) {
+            const fileRes = await fetch(`/api/code/workspace/file?project_path=${encodeURIComponent(wsPath)}&path=${encodeURIComponent(previewPath)}`);
+            const fileData = await fileRes.json();
+            iframe.removeAttribute('src');
+            iframe.srcdoc = fileData.content || '';
+            if (urlLabel) urlLabel.textContent = `Live Preview: ${previewPath}`;
+        } else {
+            iframe.removeAttribute('src');
+            iframe.srcdoc = '<div style="font-family:sans-serif;padding:24px;color:#334155;"><h3>No HTML App selected</h3><p>Open a PerfientOS App under <code>data/apps/&lt;id&gt;</code> or an <code>.html</code> file to preview it live.</p></div>';
+            if (urlLabel) urlLabel.textContent = 'Preview';
+        }
+    }
+
+    async function validateOrRegisterCurrentArtifact(registerToo = false) {
+        const wsPath = getActiveBoxWorkspacePath();
+        if (!wsPath) {
+            alert('Select a PerfientOS folder in data/ (Apps, Agents, Workflows, or Skills) first.');
+            return;
+        }
+        const endpoint = registerToo ? '/api/code/perfient/register' : '/api/code/perfient/validate';
+        try {
+            const res = await fetch(endpoint, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ project_path: wsPath })
+            });
+            const data = await res.json();
+            if (!res.ok) {
+                const detail = data.detail;
+                const checks = detail?.checks || [];
+                const lines = checks.map(c => `• [${c.status.toUpperCase()}] ${c.message}`).join('\n');
+                appendCodeBubble('assistant', `❌ **Validation failed for \`${wsPath}\`**\n${lines || (detail?.message || detail || 'Error')}`, [], null, Date.now());
+                return;
+            }
+            const checks = (data.checks || []).map(c => `• ${c.status === 'pass' ? '✅' : (c.status === 'warn' ? '⚠️' : '❌')} ${c.message}`).join('\n');
+            const header = registerToo ? `🚀 **Registered in PerfientOS (${data.kind})**\n${data.message}` : `✅ **Validation (${data.kind})**: ${data.ready ? 'Ready' : 'Issues found'}`;
+            appendCodeBubble('assistant', `${header}\n\n${checks}`, [], null, Date.now());
+        } catch (err) {
+            alert(`PerfientOS action failed: ${err.message}`);
+        }
+    }
+
+    function initAntigravityIdeWorkbench() {
+        // Root pills
+        document.querySelectorAll('#code-root-pills .code-root-pill').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const root = btn.getAttribute('data-root') || '.';
+                openPerfientRootFolder(root);
+            });
+        });
+
+        // Empty-state shortcuts
+        document.getElementById('code-empty-new-btn')?.addEventListener('click', () => {
+            document.getElementById('code-scaffold-dialog')?.showModal();
+        });
+        document.getElementById('code-empty-browse-apps-btn')?.addEventListener('click', () => {
+            openPerfientRootFolder('apps', 'PerfientOS Apps');
+        });
+
+        // Explorer actions
+        document.getElementById('code-refresh-tree-btn')?.addEventListener('click', () => {
+            refreshWorkspaceTree(document.getElementById('code-explorer-search')?.value || '');
+        });
+        document.getElementById('code-explorer-search')?.addEventListener('input', (e) => {
+            refreshWorkspaceTree(e.target.value);
+        });
+        document.getElementById('code-new-file-btn')?.addEventListener('click', async () => {
+            const wsPath = getActiveBoxWorkspacePath();
+            if (wsPath === null) return alert('Select a PerfientOS data/ workspace first.');
+            const rel = prompt('New file path (relative to workspace):', 'new_file.py');
+            if (!rel || !rel.trim()) return;
+            const res = await fetch('/api/code/workspace/file', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ project_path: wsPath, path: rel.trim(), content: '' })
+            });
+            if (res.ok) {
+                await refreshWorkspaceTree();
+                await openWorkspaceFile(rel.trim());
+            } else {
+                const d = await res.json().catch(() => ({}));
+                alert(d.detail || 'Could not create file');
+            }
+        });
+        document.getElementById('code-new-folder-btn')?.addEventListener('click', async () => {
+            const wsPath = getActiveBoxWorkspacePath();
+            if (wsPath === null) return alert('Select a PerfientOS data/ workspace first.');
+            const rel = prompt('New folder path (relative to workspace):', 'new-folder');
+            if (!rel || !rel.trim()) return;
+            const res = await fetch('/api/code/workspace/mkdir', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ project_path: wsPath, path: rel.trim() })
+            });
+            if (res.ok) {
+                expandedExplorerDirs.add(rel.trim());
+                await refreshWorkspaceTree();
+            }
+        });
+
+        // Editor events
+        const textarea = document.getElementById('code-editor-textarea');
+        const gutter = document.getElementById('code-editor-gutter');
+        textarea?.addEventListener('input', () => {
+            const tab = activeEditorTabPath ? openEditorTabs.get(activeEditorTabPath) : null;
+            if (!tab) return;
+            tab.content = textarea.value;
+            tab.dirty = tab.content !== tab.savedContent;
+            updateEditorGutter(tab.content);
+            const saveBtn = document.getElementById('code-save-file-btn');
+            const statusEl = document.getElementById('code-editor-status');
+            if (saveBtn) saveBtn.disabled = !tab.dirty;
+            if (statusEl) statusEl.textContent = tab.dirty ? 'Unsaved' : 'Saved';
+        });
+        textarea?.addEventListener('scroll', () => {
+            if (gutter) gutter.scrollTop = textarea.scrollTop;
+        });
+        textarea?.addEventListener('keydown', (e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+                e.preventDefault();
+                saveActiveEditorFile();
+            } else if (e.key === 'Tab') {
+                e.preventDefault();
+                const start = textarea.selectionStart;
+                const end = textarea.selectionEnd;
+                textarea.value = textarea.value.substring(0, start) + '    ' + textarea.value.substring(end);
+                textarea.selectionStart = textarea.selectionEnd = start + 4;
+                textarea.dispatchEvent(new Event('input'));
+            }
+        });
+        document.getElementById('code-save-file-btn')?.addEventListener('click', saveActiveEditorFile);
+
+        // Preview & Validate & Register
+        document.getElementById('code-preview-app-btn')?.addEventListener('click', toggleAppPreview);
+        document.getElementById('code-preview-close-btn')?.addEventListener('click', () => {
+            hideAppPreviewSurface();
+            renderEditorTabs();
+        });
+        document.getElementById('code-preview-reload-btn')?.addEventListener('click', () => {
+            hideAppPreviewSurface();
+            toggleAppPreview();
+        });
+        document.getElementById('code-validate-artifact-btn')?.addEventListener('click', () => validateOrRegisterCurrentArtifact(false));
+        document.getElementById('code-register-artifact-btn')?.addEventListener('click', () => validateOrRegisterCurrentArtifact(true));
+
+        // Interactive terminal bar
+        const termInput = document.getElementById('code-terminal-cmd-input');
+        const runTermInput = () => {
+            const cmd = (termInput?.value || '').trim();
+            if (!cmd) return;
+            termInput.value = '';
+            executeTerminalCommand(cmd);
+        };
+        document.getElementById('code-terminal-run-btn')?.addEventListener('click', runTermInput);
+        termInput?.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                runTermInput();
+            }
+        });
+
+        // Scaffold Dialog
+        const scaffoldDialog = document.getElementById('code-scaffold-dialog');
+        document.getElementById('code-new-artifact-btn')?.addEventListener('click', () => scaffoldDialog?.showModal());
+        document.getElementById('code-scaffold-close-btn')?.addEventListener('click', () => scaffoldDialog?.close());
+        document.getElementById('code-scaffold-cancel-btn')?.addEventListener('click', () => scaffoldDialog?.close());
+        document.getElementById('code-scaffold-form')?.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const rawKind = document.getElementById('code-scaffold-kind')?.value || 'app';
+            const kind = rawKind.startsWith('workflow') ? 'workflow' : rawKind;
+            const workflow_format = rawKind === 'workflow-yaml' ? 'yaml' : 'python';
+            const payload = {
+                kind,
+                workflow_format,
+                id: document.getElementById('code-scaffold-id')?.value?.trim(),
+                name: document.getElementById('code-scaffold-name')?.value?.trim(),
+                description: document.getElementById('code-scaffold-desc')?.value?.trim() || '',
+                icon: document.getElementById('code-scaffold-icon')?.value?.trim() || '🚀',
+                category: document.getElementById('code-scaffold-category')?.value?.trim() || 'Productivity',
+                include_backend: true
+            };
+            const res = await fetch('/api/code/perfient/scaffold', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            const data = await res.json();
+            if (!res.ok) {
+                alert(data.detail || 'Could not scaffold artifact');
+                return;
+            }
+            scaffoldDialog?.close();
+            await openPerfientRootFolder(data.project_path, `${payload.icon} ${payload.name}`);
+            if (Array.isArray(data.files) && data.files.length) {
+                const preferred = data.files.find(f => f.endsWith('index.html') || f.endsWith('.py') || f.endsWith('.yaml') || f.endsWith('.md')) || data.files[0];
+                await openWorkspaceFile(preferred);
+            }
+            appendCodeBubble('assistant', `✨ Scaffolded PerfientOS **${data.kind}** \`${data.id}\` in \`data/${data.project_path}\`:\n${data.files.map(f => `• \`${f}\``).join('\n')}\n\nYou can edit files in the center Editor, click **👁️ Preview**, or click **🚀 Register** to mount it live in PerfientOS!`, [], null, Date.now());
+        });
+
+        // Initial workspace tree load (default to data/apps if no box project active)
+        if (!activeProject || activeProject.type !== 'box') {
+            openPerfientRootFolder('apps', 'PerfientOS Apps');
+        } else {
+            refreshWorkspaceTree();
+        }
     }
 
     window.PerfientCodeStudio = window.PerfientCodeStudio || {};

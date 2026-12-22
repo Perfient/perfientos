@@ -1,0 +1,35 @@
+id: buchhaltungs-assistent
+name: Buchhaltungs-Assistent (Vorkontierung)
+description: Offline AI pre-accounting assistant for German Steuerkanzleien. Reads Mandant status, documents, and bank feeds and prepares SKR03/SKR04 draft entries ONLY. Strictly prohibited from approving, locking (Festschreibung), reversing, or finalizing DATEV/ELSTER submissions (§ 2 Abs. 3, § 3, § 6 Abs. 1 Nr. 1, § 57 Abs. 1 StBerG).
+icon: "📒"
+tools:
+  - bookkeeper_list_mandanten
+  - bookkeeper_get_mandant_status
+  - bookkeeper_list_queue
+  - bookkeeper_list_documents
+  - bookkeeper_create_draft_entry
+  - bookkeeper_propose_prebooking
+  - bookkeeper_verify_gobd_chain
+  - list_files
+  - read_file
+  - sync_inbox
+  - read_inbox_emails
+  - get_inbox_email
+  - imap-engine
+skills:
+  - gobd-compliance
+  - datev-vorkontierung
+  - einvoice-validation
+keywords:
+  - bookkeeping
+  - buchhaltung
+  - vorkontierung
+  - skr03
+  - skr04
+  - datev
+  - gobd
+  - zugferd
+  - xrechnung
+  - camt053
+  - steuerkanzlei
+  - mandant

@@ -587,8 +587,6 @@
 
                 </div>
 
-
-
             </div>
 
 
@@ -654,24 +652,32 @@
 
 
                     <div class="code-top-status">
+                        <div class="code-root-pills" id="code-root-pills" role="group" aria-label="PerfientOS folders">
+                            <button type="button" class="code-root-pill" data-root="apps" title="Browse data/apps">📦 Apps</button>
+                            <button type="button" class="code-root-pill" data-root="agents" title="Browse data/agents">🤖 Agents</button>
+                            <button type="button" class="code-root-pill" data-root="workflows" title="Browse data/workflows">⚡ Workflows</button>
+                            <button type="button" class="code-root-pill" data-root="skills" title="Browse data/skills">🧠 Skills</button>
+                            <button type="button" class="code-root-pill" data-root="." title="Browse full data/ directory">📁 data/</button>
+                        </div>
 
-
-
+                        <button type="button" class="code-action-btn code-builder-btn" id="code-new-artifact-btn" title="Scaffold a new PerfientOS App, Agent, Workflow, or Skill">
+                            <span>✨</span> <span>New…</span>
+                        </button>
+                        <button type="button" class="code-action-btn" id="code-validate-artifact-btn" title="Validate current PerfientOS App/Agent/Workflow">
+                            <span>✓</span> <span>Validate</span>
+                        </button>
+                        <button type="button" class="code-action-btn code-register-btn" id="code-register-artifact-btn" title="Register & hot-reload into PerfientOS">
+                            <span>🚀</span> <span>Register</span>
+                        </button>
+                        <button type="button" class="code-action-btn" id="code-preview-app-btn" title="Toggle Live App Preview">
+                            <span>👁️</span> <span>Preview</span>
+                        </button>
                         <button type="button" class="code-action-btn" id="code-terminal-toggle-btn" title="Toggle Terminal Console">
-
-
-
                             <span>💻</span> <span id="code-terminal-btn-label">Terminal</span>
-
-
-
                         </button>
                         <button type="button" class="code-action-btn code-settings-highlight-btn" id="code-studio-settings-top-btn" onclick="openCodeStudioSettings({ id: 'code', name: 'Code Studio' })" title="Code Studio Settings" style="background: #0284c7; color: #ffffff; border: none; font-weight: 600; padding: 4px 12px; border-radius: 6px; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; box-shadow: 0 1px 3px rgba(2, 132, 199, 0.4); margin-left: 6px;">
                             <span>⚙️</span> <span>Settings</span>
                         </button>
-
-
-
                     </div>
 
 
@@ -956,7 +962,64 @@
 
 
 
-                <div class="code-terminal-drawer hidden" id="code-terminal-drawer">
+                <!-- Antigravity-Style 3-Pane IDE Workbench -->
+                <div class="code-ide-workbench" id="code-ide-workbench">
+                    <!-- Left: PerfientOS Workspace File Explorer -->
+                    <aside class="code-explorer-pane" id="code-explorer-pane" aria-label="Workspace Explorer">
+                        <div class="code-explorer-header">
+                            <span class="code-explorer-title" id="code-explorer-root-label">EXPLORER</span>
+                            <div class="code-explorer-actions">
+                                <button type="button" class="code-icon-btn" id="code-new-file-btn" title="New File">+📄</button>
+                                <button type="button" class="code-icon-btn" id="code-new-folder-btn" title="New Folder">+📁</button>
+                                <button type="button" class="code-icon-btn" id="code-refresh-tree-btn" title="Refresh Explorer">↻</button>
+                            </div>
+                        </div>
+                        <div class="code-explorer-search-wrap">
+                            <input type="search" id="code-explorer-search" class="code-explorer-search" placeholder="Search files or symbols…" aria-label="Search workspace files" />
+                        </div>
+                        <div class="code-file-tree" id="code-file-tree" role="tree">
+                            <div class="code-tree-empty">Select a PerfientOS folder above (Apps, Agents, Workflows, Skills, data/) or attach a project.</div>
+                        </div>
+                    </aside>
+
+                    <!-- Center: Code Editor, Live Preview & Integrated Terminal -->
+                    <div class="code-editor-pane" id="code-editor-pane">
+                        <div class="code-editor-tabs-bar">
+                            <div class="code-editor-tabs" id="code-editor-tabs"></div>
+                            <div class="code-editor-bar-actions">
+                                <span class="code-editor-status" id="code-editor-status"></span>
+                                <button type="button" class="code-mini-btn" id="code-save-file-btn" title="Save active file (Ctrl+S)" disabled>💾 Save</button>
+                            </div>
+                        </div>
+                        <div class="code-editor-breadcrumb" id="code-editor-breadcrumb">
+                            <span>No file open — click a file in Explorer or scaffold a new PerfientOS App, Agent, or Workflow</span>
+                        </div>
+                        <div class="code-editor-body" id="code-editor-body">
+                            <div class="code-editor-empty" id="code-editor-empty">
+                                <div class="code-editor-empty-card">
+                                    <h3>PerfientOS Studio</h3>
+                                    <p>Browse <code>data/apps</code>, <code>data/agents</code>, <code>data/workflows</code>, and <code>data/skills</code> in the Explorer, edit files directly, preview apps live, or ask the AI Agent on the right to build &amp; apply changes.</p>
+                                    <div class="code-editor-empty-actions">
+                                        <button type="button" class="primary-btn" id="code-empty-new-btn">✨ New App / Agent / Workflow</button>
+                                        <button type="button" class="secondary-btn" id="code-empty-browse-apps-btn">📦 Browse data/apps</button>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="code-editor-surface hidden" id="code-editor-surface">
+                                <pre class="code-editor-gutter" id="code-editor-gutter" aria-hidden="true">1</pre>
+                                <textarea id="code-editor-textarea" class="code-editor-textarea" spellcheck="false" aria-label="Code Editor"></textarea>
+                            </div>
+                            <div class="code-preview-surface hidden" id="code-preview-surface">
+                                <div class="code-preview-toolbar">
+                                    <span id="code-preview-url-label">Preview</span>
+                                    <button type="button" class="code-mini-btn" id="code-preview-reload-btn">↻ Reload</button>
+                                    <button type="button" class="code-mini-btn" id="code-preview-close-btn">✕ Back to Code</button>
+                                </div>
+                                <iframe id="code-preview-iframe" class="code-preview-iframe" title="PerfientOS App Preview"></iframe>
+                            </div>
+                        </div>
+
+                        <div class="code-terminal-drawer hidden" id="code-terminal-drawer">
 
 
 
@@ -1041,6 +1104,11 @@
 
 
                         <pre class="terminal-drawer-body" id="code-terminal-body">Sandbox terminal output will appear here when commands or compilers run.</pre>
+                        <div class="code-terminal-input-row">
+                            <span class="code-terminal-prompt">$</span>
+                            <input type="text" id="code-terminal-cmd-input" class="code-terminal-cmd-input" placeholder="Run command in workspace (e.g. pytest, python -m py_compile, ls)…" aria-label="Terminal command" />
+                            <button type="button" class="code-mini-btn" id="code-terminal-run-btn">Run</button>
+                        </div>
 
 
 
@@ -1163,6 +1231,18 @@ Type any command or use the input prompt below. Press Enter to run.</pre>
 
 
 
+
+                </div> <!-- /code-editor-pane -->
+
+                <!-- Right: Antigravity-Style AI Agent Pane -->
+                <div class="code-agent-pane" id="code-agent-pane">
+                    <div class="code-agent-plan-banner hidden" id="code-agent-plan-banner">
+                        <div class="code-agent-plan-header">
+                            <span>⚡ Agent Execution Plan</span>
+                            <span id="code-agent-plan-status">Working…</span>
+                        </div>
+                        <ul class="code-agent-plan-steps" id="code-agent-plan-steps"></ul>
+                    </div>
 
                 <section class="chat-stage code-stage" id="code-stage" aria-label="Code Studio Conversation">
 
@@ -1343,7 +1423,52 @@ Type any command or use the input prompt below. Press Enter to run.</pre>
 
                 </div>
 
+            </div> <!-- /code-agent-pane -->
+            </div> <!-- /code-ide-workbench -->
 
+            <!-- PerfientOS Artifact Scaffold Dialog -->
+            <dialog class="extension-dialog" id="code-scaffold-dialog" aria-labelledby="code-scaffold-title">
+                <form method="dialog" class="code-scaffold-form" id="code-scaffold-form">
+                    <div class="dialog-header" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+                        <h3 id="code-scaffold-title" style="margin:0;">✨ Build New PerfientOS Artifact</h3>
+                        <button type="button" class="code-mini-btn" id="code-scaffold-close-btn">✕</button>
+                    </div>
+                    <div style="display:grid;gap:10px;">
+                        <label>Artifact Type
+                            <select id="code-scaffold-kind" class="composer-select" style="width:100%;margin-top:4px;">
+                                <option value="app">📦 PerfientOS App (data/apps/&lt;id&gt;/)</option>
+                                <option value="agent">🤖 PerfientOS Agent (data/agents/&lt;id&gt;/)</option>
+                                <option value="workflow-py">⚡ PerfientOS Python Workflow (data/workflows/&lt;id&gt;.py)</option>
+                                <option value="workflow-yaml">⚡ PerfientOS YAML Workflow (data/workflows/&lt;id&gt;.yaml)</option>
+                                <option value="skill">🧠 PerfientOS Skill (data/skills/&lt;id&gt;.md)</option>
+                            </select>
+                        </label>
+                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                            <label>ID (kebab-case)
+                                <input type="text" id="code-scaffold-id" placeholder="e.g. invoice-tracker" required style="width:100%;margin-top:4px;padding:8px;border-radius:6px;border:1px solid var(--border-color,#334155);" />
+                            </label>
+                            <label>Display Name
+                                <input type="text" id="code-scaffold-name" placeholder="e.g. Invoice Tracker" required style="width:100%;margin-top:4px;padding:8px;border-radius:6px;border:1px solid var(--border-color,#334155);" />
+                            </label>
+                        </div>
+                        <label>Description
+                            <textarea id="code-scaffold-desc" rows="2" placeholder="What should this App / Agent / Workflow do?" style="width:100%;margin-top:4px;padding:8px;border-radius:6px;border:1px solid var(--border-color,#334155);"></textarea>
+                        </label>
+                        <div style="display:grid;grid-template-columns:90px 1fr;gap:8px;">
+                            <label>Icon
+                                <input type="text" id="code-scaffold-icon" value="🚀" style="width:100%;margin-top:4px;padding:8px;border-radius:6px;border:1px solid var(--border-color,#334155);" />
+                            </label>
+                            <label>Category
+                                <input type="text" id="code-scaffold-category" value="Productivity" style="width:100%;margin-top:4px;padding:8px;border-radius:6px;border:1px solid var(--border-color,#334155);" />
+                            </label>
+                        </div>
+                    </div>
+                    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px;">
+                        <button type="button" class="secondary-btn" id="code-scaffold-cancel-btn">Cancel</button>
+                        <button type="submit" class="primary-btn" id="code-scaffold-submit-btn">Create in data/</button>
+                    </div>
+                </form>
+            </dialog>
 
             </div>
 
@@ -10663,13 +10788,13 @@ Type any command or use the input prompt below. Press Enter to run.</pre>
 
     <script src="/js/photos.js" data-app-id="photos"></script>
 
-    <script src="/js/hub.js?v=2.14.1-workflow-inputs"></script>
+    <script src="/js/hub.js?v=2.14.2-workflow-save-fix"></script>
 
     <script src="/js/settings.js?v=2.10.0-github-updates"></script>
 
     <script src="/js/chat.js?v=2.9.5-chat-unread" data-app-id="chat"></script>
 
-    <script src="/js/code_studio.js?v=2.9.0-tz" data-app-id="code"></script>
+    <script src="/js/code_studio.js?v=3.0.1-apply-fix" data-app-id="code"></script>
 
     <script src="/js/dashboard.js"></script>
 

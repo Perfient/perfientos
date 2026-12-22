@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Perfient Book Keeper — PerfientOS</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <div class="bk-container">
+    <header class="bk-header">
+      <div class="bk-brand">
+        <div class="brand-icon">📒</div>
+        <div>
+          <h1>Perfient Book Keeper</h1>
+          <p>Offline GoBD-Buchführung (SKR03 / SKR04) · ZUGFeRD / XRechnung · CAMT v08 · DATEV EXTF</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <span id="vault-badge" class="badge badge-warning">Vault Locked</span>
+        <span id="gobd-badge" class="badge badge-info">GoBD: —</span>
+        <select id="mandant-select" class="form-control">
+          <option value="">Mandant wählen...</option>
+        </select>
+        <button id="btn-new-mandant" class="btn btn-secondary">+ Mandant</button>
+        <button id="btn-vault-action" class="btn btn-primary">🔐 Tresor</button>
+        <button id="btn-refresh" class="btn btn-secondary">↻</button>
+      </div>
+    </header>
+
+    <div class="stberg-banner">
+      <strong>StBerG-Hinweis (§ 2 Abs. 3, § 3, § 6 Abs. 1 Nr. 1, § 57 Abs. 1 StBerG):</strong>
+      Automatisierte Vorschläge und MCP-Agenten erstellen ausschließlich Entwürfe (<em>pending_approval</em>).
+      Freigabe, <em>Festschreibung</em>, <em>Generalumkehrbuchung</em> und DATEV/ELSTER-Finalisierung erfordern die
+      ausdrückliche Freigabe durch eine qualifizierte Fachkraft. Alle Daten verbleiben zu 100 % offline auf der Perfient Box.
+    </div>
+
+    <nav class="bk-tabs">
+      <button class="tab-btn active" data-tab="tab-queue">✅ Freigabewarteschlange (<span id="count-queue">0</span>)</button>
+      <button class="tab-btn" data-tab="tab-docs">📄 Belege &amp; E-Rechnungen (<span id="count-docs">0</span>)</button>
+      <button class="tab-btn" data-tab="tab-bank">🏦 Bank &amp; CAMT v08 (<span id="count-tx">0</span>)</button>
+      <button class="tab-btn" data-tab="tab-batches">🔒 Stapel, Festschreibung &amp; DATEV</button>
+      <button class="tab-btn" data-tab="tab-rules">⚙️ Regeln &amp; SKR</button>
+      <button class="tab-btn" data-tab="tab-audit">🛡️ GoBD Audit-Log</button>
+    </nav>
+
+    <!-- TAB 1: Side-by-Side Human Approval Queue -->
+    <section id="tab-queue" class="tab-pane active">
+      <div class="split-layout">
+        <div class="card">
+          <div class="card-title">
+            <span>Vorkontierung / Freigabewarteschlange</span>
+            <span class="muted" id="queue-hint">Eintrag wählen für Belegprüfung</span>
+          </div>
+          <div id="queue-list" class="list-stack">
+            <div class="empty-state">Kein Mandant ausgewählt oder keine offenen Entwürfe.</div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-title">
+            <span>Belegvorschau &amp; Buchungsprüfung</span>
+            <span id="review-source-badge" class="badge badge-info"></span>
+          </div>
+          <div id="review-empty" class="empty-state">Wählen Sie einen Buchungsvorschlag links aus.</div>
+          <div id="review-panel" style="display:none;">
+            <div id="mismatch-alert" class="alert-danger" style="display:none;"></div>
+            <div class="preview-box" id="doc-preview-box">Keine Belegdatei verknüpft.</div>
+            <div class="confidence-row">
+              <span>Konfidenz:</span>
+              <div class="conf-bar"><div id="conf-bar-fill"></div></div>
+              <span id="conf-value">0%</span>
+            </div>
+            <form id="approve-form">
+              <input type="hidden" id="rev-entry-id">
+              <div class="form-row">
+                <div class="form-group">
+                  <label>Soll-Konto</label>
+                  <input type="text" id="rev-debit" class="form-control" required>
+                </div>
+                <div class="form-group">
+                  <label>Haben-Konto</label>
+                  <input type="text" id="rev-credit" class="form-control" required>
+                </div>
+                <div class="form-group">
+                  <label>DATEV BU-Schlüssel</label>
+                  <input type="text" id="rev-tax-key" class="form-control" required>
+                </div>
+              </div>
+              <div class="form-group">
+                <label>Buchungstext (max. 60 Zeichen)</label>
+                <input type="text" id="rev-text" class="form-control" maxlength="120" required>
+              </div>
+              <label class="checkbox-row">
+                <input type="checkbox" id="rev-save-rule" checked>
+                Abweichung als neue versionierte Mandanten-Regel speichern
+              </label>
+              <label class="checkbox-row" id="mismatch-ack-row" style="display:none;">
+                <input type="checkbox" id="rev-ack-mismatch">
+                PDF/XML-Betragsabweichung wurde manuell geprüft und bestätigt
+              </label>
+              <div class="btn-row">
+                <button type="submit" class="btn btn-success">✅ Freigeben (Approve)</button>
+                <button type="button" id="btn-reject-entry" class="btn btn-danger">✕ Ablehnen</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: Documents & E-Invoices -->
+    <section id="tab-docs" class="tab-pane">
+      <div class="card">
+        <div class="card-title">
+          <span>Belegeingang (ZUGFeRD, Factur-X, XRechnung, PDF, Scans)</span>
+          <div class="btn-row" style="margin-top:0;">
+            <button id="btn-config-sources" class="btn btn-secondary">⚙️ Belegquellen konfigurieren</button>
+            <button id="btn-scan-watch" class="btn btn-secondary">📂 Watch-Folder scannen</button>
+            <button id="btn-sync-imap" class="btn btn-secondary">📬 IMAP (Comm Hub) abrufen</button>
+          </div>
+        </div>
+        <div id="sources-summary-bar" class="sources-summary-bar">
+          <span class="muted">Wählen Sie einen Mandanten, um IMAP-Postfach und Watch-Ordner zu konfigurieren.</span>
+        </div>
+        <form id="doc-upload-form" class="inline-form">
+          <input type="file" id="doc-file-input" class="form-control" accept=".pdf,.xml,.png,.jpg,.jpeg,.tif,.tiff" required>
+          <button type="submit" class="btn btn-primary">Beleg hochladen &amp; prüfen</button>
+        </form>
+        <div id="docs-table-wrap" class="table-wrap"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: Bank Feeds -->
+    <section id="tab-bank" class="tab-pane">
+      <div class="card">
+        <div class="card-title">
+          <span>Universal Bank Feed (CAMT.052/053/054 v08, MT940, PAIN.001, OFX, CSV, PDF)</span>
+          <button id="btn-match-receipts" class="btn btn-secondary">🔗 Belege abgleichen</button>
+        </div>
+        <form id="bank-upload-form" class="inline-form">
+          <input type="file" id="bank-file-input" class="form-control" accept=".xml,.sta,.mt940,.ofx,.qfx,.csv,.pdf" required>
+          <button type="submit" class="btn btn-primary">Kontoauszug importieren</button>
+        </form>
+        <div id="bank-table-wrap" class="table-wrap"></div>
+      </div>
+    </section>
+
+    <!-- TAB 4: Posting Batches, Festschreibung & DATEV -->
+    <section id="tab-batches" class="tab-pane">
+      <div class="card">
+        <div class="card-title">
+          <span>Buchungsstapel, Festschreibung (UStVA-Frist) &amp; DATEV EXTF</span>
+        </div>
+        <div id="batches-table-wrap" class="table-wrap"></div>
+      </div>
+      <div class="card">
+        <div class="card-title"><span>Alle Buchungen &amp; Generalumkehrbuchung (Storno)</span></div>
+        <div id="entries-table-wrap" class="table-wrap"></div>
+      </div>
+    </section>
+
+    <!-- TAB 5: Versioned Rules & SKR -->
+    <section id="tab-rules" class="tab-pane">
+      <div class="two-col">
+        <div class="card">
+          <div class="card-title"><span>Versionierte Mandanten-Regeln</span></div>
+          <div id="rules-table-wrap" class="table-wrap"></div>
+        </div>
+        <div class="card">
+          <div class="card-title"><span>Kontenrahmen (SKR03 / SKR04)</span></div>
+          <input type="text" id="coa-search" class="form-control" placeholder="Konto suchen...">
+          <div id="coa-table-wrap" class="table-wrap" style="margin-top:10px;"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 6: GoBD Audit Chain -->
+    <section id="tab-audit" class="tab-pane">
+      <div class="card">
+        <div class="card-title">
+          <span>SHA-256 Hash-verkettetes GoBD Audit-Protokoll</span>
+          <button id="btn-verify-gobd" class="btn btn-primary">🔍 Hash-Kette prüfen</button>
+        </div>
+        <div id="audit-table-wrap" class="table-wrap"></div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Vault Modal -->
+  <dialog id="vault-modal" class="bk-dialog">
+    <h3 id="vault-modal-title">GoBD Tresor entsperren</h3>
+    <p class="muted" style="margin:8px 0;">Schützt alle per-Mandant AES-256-GCM Schlüssel (TPM 2.0 + Berater-Passphrase).</p>
+    <form id="vault-form">
+      <div class="form-group">
+        <label>Berater-Wiederherstellungspassphrase (min. 8 Zeichen)</label>
+        <input type="password" id="vault-passphrase" class="form-control" minlength="8" required>
+      </div>
+      <div class="btn-row">
+        <button type="submit" class="btn btn-primary" id="vault-submit-btn">Entsperren</button>
+        <button type="button" class="btn btn-secondary" onclick="document.getElementById('vault-modal').close()">Abbrechen</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- New Mandant Modal -->
+  <dialog id="mandant-modal" class="bk-dialog">
+    <h3>Neuen Mandanten anlegen</h3>
+    <form id="mandant-form">
+      <div class="form-group"><label>Slug (a-z, 0-9, _)</label><input type="text" id="m-slug" class="form-control" placeholder="muster_gmbh" required></div>
+      <div class="form-group"><label>Name</label><input type="text" id="m-name" class="form-control" placeholder="Muster GmbH" required></div>
+      <div class="form-row">
+        <div class="form-group"><label>Beraternummer</label><input type="text" id="m-berater" class="form-control" value="12345" required></div>
+        <div class="form-group"><label>Mandantennummer</label><input type="text" id="m-mandantnr" class="form-control" value="10001" required></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label>Kontenrahmen</label>
+          <select id="m-chart" class="form-control"><option value="SKR03">SKR03</option><option value="SKR04">SKR04</option></select>
+        </div>
+        <div class="form-group">
+          <label>Gewinnermittlung</label>
+          <select id="m-method" class="form-control"><option value="Bilanz">Bilanz</option><option value="EUER">EÜR</option></select>
+        </div>
+      </div>
+      <div class="form-group">
+        <label>IMAP-Konto (Communication Hub, optional)</label>
+        <select id="m-imap-account" class="form-control">
+          <option value="">Keines zuordnen</option>
+        </select>
+      </div>
+      <div class="btn-row">
+        <button type="submit" class="btn btn-success">Anlegen</button>
+        <button type="button" class="btn btn-secondary" onclick="document.getElementById('mandant-modal').close()">Abbrechen</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Belegquellen Config Modal (Communication Hub IMAP + File Manager Watch Folders) -->
+  <dialog id="sources-modal" class="bk-dialog bk-dialog-wide">
+    <h3>Belegquellen konfigurieren</h3>
+    <p class="muted" style="margin:6px 0 12px;">
+      Verknüpfen Sie ein bestehendes IMAP-Konto aus dem <strong>Communication Hub</strong> und wählen Sie überwachte
+      Ordner aus dem <strong>File Manager</strong> (Dateien im File Manager werden nur gelesen &amp; per SHA-256 dedupliziert).
+    </p>
+    <form id="sources-form">
+      <div class="sources-section">
+        <div class="sources-section-head">
+          <strong>📬 IMAP-Postfach (Communication Hub)</strong>
+          <a href="/apps/communication-hub/" target="_blank" rel="noopener" class="muted">Communication Hub öffnen ↗</a>
+        </div>
+        <div class="form-row" style="margin-top:8px;">
+          <div class="form-group">
+            <label>Konto auswählen</label>
+            <select id="cfg-imap-account" class="form-control">
+              <option value="">Kein IMAP-Konto verknüpft</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>IMAP-Ordner</label>
+            <input type="text" id="cfg-imap-folder" class="form-control" value="INBOX" placeholder="INBOX">
+          </div>
+        </div>
+        <div id="cfg-imap-hint" class="muted"></div>
+      </div>
+
+      <div class="sources-section">
+        <div class="sources-section-head">
+          <strong>📂 Überwachte Ordner (Watch-Folders)</strong>
+          <span id="cfg-folders-source" class="badge badge-info">File Manager</span>
+        </div>
+        <div id="cfg-selected-folders" class="chip-list"></div>
+        <div class="folder-browser">
+          <div class="folder-breadcrumbs" id="cfg-folder-breadcrumbs"></div>
+          <div id="cfg-folder-list" class="folder-list">
+            <div class="empty-state">Ordner werden geladen...</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="btn-row">
+        <button type="submit" class="btn btn-success">Speichern</button>
+        <button type="button" class="btn btn-secondary" onclick="document.getElementById('sources-modal').close()">Abbrechen</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast"></div>
+  <script src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+id: bookkeeper-mcp
+name: Perfient Book Keeper MCP (Read & Draft Only)
+type: mcp
+description: Strictly read-only and draft-creation MCP interface for PerfientOS agents. Approval, locking (Festschreibung), reversal, and export actions are blocked by design.
+protocol: json-rpc-2.0
+endpoint: /api/book-keeper/mcp
+capabilities:
+  - action: list_mandanten
+    description: List isolated Mandanten and active chart of accounts
+  - action: get_mandant_status
+    description: Read queue counts, vault status, and GoBD chain status
+  - action: list_approval_queue
+    description: List pending_approval draft journal entries
+  - action: list_documents
+    description: List ingested invoices and e-invoice validation flags
+  - action: list_bank_transactions
+    description: List canonical CAMT v08 transactions including return codes
+  - action: create_draft_entry
+    description: Create a pending_approval draft entry (never approved or locked)
+  - action: propose_prebooking
+    description: Run rules-first pre-booking for a document or bank transaction
+  - action: verify_gobd_integrity
+    description: Verify SHA-256 hash chains for audit events and locked entries

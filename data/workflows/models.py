@@ -4,7 +4,7 @@ Workflow data models and state representations for PerfientOS.
 from __future__ import annotations
 from enum import Enum
 from typing import Any
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class StepType(str, Enum):
@@ -49,6 +49,13 @@ class WorkflowDefinition(BaseModel):
     output_destination: dict[str, Any] = Field(default_factory=dict)
     steps: list[WorkflowStep] = Field(default_factory=list)
     initial_step: str | None = None
+
+    @field_validator("schedule", "event_trigger", "description", "category", "trigger_type", mode="before")
+    @classmethod
+    def _coerce_none_to_empty_str(cls, value: Any) -> str:
+        if value is None:
+            return ""
+        return str(value)
 
 
 class StepExecutionResult(BaseModel):

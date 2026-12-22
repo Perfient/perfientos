@@ -612,7 +612,7 @@ class TestWorkflowEngine(unittest.TestCase):
         self.assertIn("window.loadHubWorkflows", hub_js)
         self.assertIn("hub-workflows-refresh-btn", index_html)
         self.assertIn("workflows-clear-executions-btn", index_html)
-        self.assertIn("hub.js?v=2.14.1-workflow-inputs", index_html)
+        self.assertIn("hub.js?v=2.14.2-workflow-save-fix", index_html)
         self.assertIn("workflows.js?v=2.9.7-workflow-inputs", index_html)
 
     def test_every_workflow_creates_chat_with_outcome_and_daily_comm_hub_chat(self):
@@ -1317,6 +1317,73 @@ class TestWorkflowEngine(unittest.TestCase):
         self.assertIn("/read", chat_js)
         self.assertIn("onChatViewActivated", chat_js)
         self.assertIn("onChatViewActivated", common_js)
+
+    def test_workflow_save_accepts_null_event_trigger_and_schedule(self):
+        """WorkflowDefinition and /api/extensions accept null/None for schedule and event_trigger."""
+        wf_id = "null-trigger-save-test"
+        wf = WorkflowDefinition.model_validate(
+            {
+                "id": wf_id,
+                "name": "Null Trigger Test",
+                "description": None,
+                "category": None,
+                "trigger_type": "manual",
+                "schedule": None,
+                "event_trigger": None,
+                "steps": [],
+            }
+        )
+        self.assertEqual(wf.schedule, "")
+        self.assertEqual(wf.event_trigger, "")
+        self.assertEqual(wf.description, "")
+        self.assertEqual(wf.category, "")
+
+        # Clean up any leftover from previous runs
+        self.client.delete(f"/api/extensions/workflow/{wf_id}")
+
+        try:
+            create_res = self.client.post(
+                "/api/extensions",
+                json={
+                    "kind": "workflow",
+                    "values": {
+                        "id": wf_id,
+                        "name": "Null Trigger Test",
+                        "description": "",
+                        "category": "Automation",
+                        "trigger_type": "manual",
+                        "schedule": None,
+                        "event_trigger": None,
+                        "steps": [],
+                    },
+                },
+            )
+            self.assertEqual(create_res.status_code, 200, create_res.text)
+
+            update_res = self.client.put(
+                f"/api/extensions/workflow/{wf_id}",
+                json={
+                    "kind": "workflow",
+                    "values": {
+                        "id": wf_id,
+                        "name": "Null Trigger Test Updated",
+                        "description": None,
+                        "category": "Automation",
+                        "trigger_type": "manual",
+                        "schedule": None,
+                        "event_trigger": None,
+                        "steps": [],
+                    },
+                },
+            )
+            self.assertEqual(update_res.status_code, 200, update_res.text)
+        finally:
+            self.client.delete(f"/api/extensions/workflow/{wf_id}")
+
+        repo_root = Path(__file__).resolve().parent.parent
+        hub_js = (repo_root / "frontend" / "js" / "hub.js").read_text(encoding="utf-8")
+        self.assertIn("values.schedule = field('schedule') || '';", hub_js)
+        self.assertIn("values.event_trigger = field('event_trigger') || '';", hub_js)
 
 
 if __name__ == "__main__":

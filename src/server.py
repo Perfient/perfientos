@@ -416,30 +416,28 @@ CODE_MODE_SYSTEM_PROMPT = (
 
     "without an attached project, provide clear explanations, complete code examples, and usage instructions.\n"
 
-    "6. Perfient Agent Skills Format:\n"
-
-    "   In the Perfient ecosystem, an agent skill is defined as a Markdown (.md) file with YAML frontmatter:\n"
-
-    "   ---\n"
-
-    "   name: skill-name-in-kebab-case\n"
-
-    "   description: Clear summary of what this skill does\n"
-
-    "   tools:\n"
-
-    "     - allowed_tool_name\n"
-
-    "   triggers:\n"
-
-    "     - trigger_keyword_or_phrase\n"
-
-    "   ---\n"
-
-    "   <Step-by-step actionable instructions for the AI agent when triggered>\n"
-
-    "   When the user asks to create or modify a skill or skills .md file, follow this exact structure. "
-
+    "6. PerfientOS Architecture & Extension Formats (Build inside data/):\n"
+    "   When the user asks to build a PerfientOS App, Agent, Workflow, or Skill, follow these exact PerfientOS conventions:\n"
+    "   a) PerfientOS App (`data/apps/<app-id>/`):\n"
+    "      - `perfient.yaml`: id, name, version, description, author, category, icon, entrypoints (frontend: frontend/index.html, backend: backend/router.py).\n"
+    "      - `frontend/index.html`: Self-contained UI using PerfientOS App Bridge APIs: `POST /api/app-ai/chat` (`{app_id, prompt}`) for local/cloud AI and `/api/app-storage/<app-id>/...` for scoped storage.\n"
+    "      - `backend/router.py`: FastAPI `APIRouter(prefix='/api/apps/<app-id>', tags=['...'])` mounted automatically by `app_manager`.\n"
+    "   b) PerfientOS Agent (`data/agents/<agent-id>/`):\n"
+    "      - `agent.yaml`: id, name, description, icon, tools (e.g. list_files, search_files, read_file), skills, keywords.\n"
+    "      - `prompt.md`: System instructions and domain guidelines.\n"
+    "   c) PerfientOS Workflow (`data/workflows/`):\n"
+    "      - Python script (`<id>.py`): Define `WORKFLOW_META = {id, name, description, category, trigger_type, schedule: '', event_trigger: '', default_inputs: {}}` and `def run(context: dict) -> dict:`.\n"
+    "      - YAML definition (`<id>.yaml`): id, name, description, category, enabled: true, trigger_type (manual|scheduled|event), schedule: \"\" (never null), event_trigger: \"\" (never null), default_inputs: {}, initial_step, steps.\n"
+    "   d) PerfientOS Skill (`data/skills/<skill-id>.md`):\n"
+    "      ---\n"
+    "      name: skill-name-in-kebab-case\n"
+    "      description: Clear summary of what this skill does\n"
+    "      tools:\n"
+    "        - allowed_tool_name\n"
+    "      triggers:\n"
+    "        - trigger_keyword_or_phrase\n"
+    "      ---\n"
+    "      <Step-by-step actionable instructions for the AI agent when triggered>\n"
     "   Never output a human job resume or curriculum vitae skill list unless explicitly asked for a job resume.\n"
 
     "7. Autonomous Codebase Exploration Tools:\n"
@@ -18122,25 +18120,23 @@ def _chat_impl(req: ChatRequest, progress=None, on_chunk=None):
     if mode == "code":
 
         if req.project_path:
-
             try:
-
-                project_dir = _safe_data_path(req.project_path)
-
-                if req.project_path.strip() not in {"", "."} and project_dir.is_dir():
-
+                from core.config import PERFIENT_DATA_ROOT
+                raw_p = req.project_path.strip().replace("\\", "/")
+                project_dir = (PERFIENT_DATA_ROOT / raw_p).resolve() if raw_p not in {"", "."} else PERFIENT_DATA_ROOT.resolve()
+                try:
+                    project_dir.relative_to(PERFIENT_DATA_ROOT.resolve())
+                except ValueError:
+                    project_dir = _safe_data_path(req.project_path)
+                if not project_dir.is_dir():
+                    project_dir = _safe_data_path(req.project_path)
+                if project_dir.is_dir():
                     req.project_context = _build_code_project_snapshot(project_dir, request_text=prompt)
-
                     prompt = (
-
-                        f"{prompt}\n\n[Selected Perfient Storage project snapshot]\n"
-
+                        f"{prompt}\n\n[Selected PerfientOS Workspace snapshot: {raw_p or '.'}]\n"
                         f"{_format_code_project_context_for_prompt(req.project_context)}"
-
                     )
-
             except Exception:
-
                 pass
 
         elif req.project_context:

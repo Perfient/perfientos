@@ -7970,8 +7970,8 @@ list.appendChild(card);
                         } else if (extensionCreateKind === 'workflow') {
                 values.category = field('category') || 'Automation';
                 values.trigger_type = field('trigger_type') || 'manual';
-                values.schedule = field('schedule') || null;
-                values.event_trigger = field('event_trigger') || null;
+                values.schedule = field('schedule') || '';
+                values.event_trigger = field('event_trigger') || '';
                 values.default_inputs = parseWorkflowDefaultInputs(field('default_inputs_raw'));
                 const destType = field('output_dest_type') || 'storage';
                 const destPath = field('output_dest_path') || '/data/Documents/Workflow_Outcomes';

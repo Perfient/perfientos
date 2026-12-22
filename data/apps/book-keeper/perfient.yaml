@@ -1,0 +1,30 @@
+id: book-keeper
+name: Perfient Book Keeper
+version: 1.0.0
+description: Offline/on-premise German double-entry bookkeeping (SKR03/SKR04) and GoBD pre-accounting app for Steuerkanzleien with strict StBerG human sign-off, ZUGFeRD/XRechnung validation, CAMT v08/FinTS/EBICS bank feeds, deterministic-first pre-booking, DATEV EXTF export, and read/draft-only MCP.
+author: Perfient
+category: Finance
+runtime: python:3.12
+icon: "📒"
+tags:
+  - bookkeeping
+  - datev
+  - gobd
+  - skr03
+  - skr04
+  - zugferd
+  - xrechnung
+  - fints
+  - ebics
+  - camt053
+  - steuerkanzlei
+  - offline
+entrypoints:
+  backend: backend/router.py:router
+  frontend: frontend/index.html
+  compose: docker-compose.yml
+builtin: false
+allowed_plugins:
+  - imap-engine
+plugins:
+  - imap-engine

@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>World Clock</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 24px; background: #0f172a; color: #f8fafc; }
+    .card { max-width: 720px; margin: 0 auto; background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 24px; }
+    button { background: #0284c7; color: #fff; border: none; border-radius: 8px; padding: 10px 16px; cursor: pointer; font-weight: 600; }
+    textarea { width: 100%; min-height: 90px; background: #0f172a; color: #f8fafc; border: 1px solid #334155; border-radius: 8px; padding: 10px; margin: 12px 0; }
+    pre { background: #0f172a; padding: 12px; border-radius: 8px; overflow-x: auto; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Clock World Clock</h1>
+    <p>Create an app to display time across different cities in the world.</p>
+    <textarea id="prompt" placeholder="Ask Perfient AI something for this app..."></textarea>
+    <button id="run-btn">Run with Perfient AI</button>
+    <pre id="out">Ready.</pre>
+  </div>
+  <script>
+    document.getElementById('run-btn').addEventListener('click', async () => {
+      const out = document.getElementById('out');
+      out.textContent = 'Thinking...';
+      const res = await fetch('/api/app-ai/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ app_id: 'world-clock', prompt: document.getElementById('prompt').value || 'Hello!' })
+      });
+      const data = await res.json();
+      out.textContent = data.content || JSON.stringify(data, null, 2);
+    });
+  </script>
+</body>
+</html>

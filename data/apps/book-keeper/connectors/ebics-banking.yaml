@@ -1,0 +1,11 @@
+id: ebics-banking
+name: EBICS Corporate Bank Feed Adapter
+type: banking
+description: On-premise EBICS (ebics-api-client-python) connector supporting C52, C53, C54, STA, and VMK order types with raw GoBD vaulting.
+protocol: ebics
+auth_type: key_file_vault
+capabilities:
+  - action: sync_ebics_order
+    description: Fetch EBICS C52/C53/C54/STA/VMK reports and normalize to CAMT v08
+    endpoint: /api/book-keeper/mandanten/{mandant_id}/bank/sync
+    method: POST
